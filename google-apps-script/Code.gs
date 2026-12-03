@@ -34,6 +34,17 @@ function doPost(e) {
     let result;
     if (action === "snapshot") {
       result = snapshot_(actor);
+    } else if (action === "adminDashboard") {
+      requireAdmin_(actor);
+      result = adminDashboard_();
+    } else if (action === "setStaffStatus") {
+      requireAdmin_(actor);
+      lock.waitLock(20000);
+      try {
+        result = setStaffStatus_(actor, String(body.email || ""), body.active === true);
+      } finally {
+        lock.releaseLock();
+      }
     } else if (["requestPair","respondRequest","cancelRequest"].includes(action)) {
       lock.waitLock(20000);
       try {
@@ -80,7 +91,7 @@ function ensureSheets_() {
 }
 
 function snapshot_(actor) {
-  const staff = readObjects_(SHEETS.STAFF).filter(s => String(s.active).toLowerCase() !== "false" && s.active !== 0);
+  const staff = readObjects_(SHEETS.STAFF).filter(isStaffActive_);
   const me = staff.find(s => String(s.email).toLowerCase() === actor);
   if (!me) throw new Error("ไม่พบข้อมูลบัญชีนี้ในทะเบียนบุคลากร กรุณาติดต่อผู้ดูแลระบบ");
   const requests = readObjects_(SHEETS.REQUESTS);
@@ -110,9 +121,36 @@ function snapshot_(actor) {
   };
 }
 
+function adminDashboard_() {
+  const staff = readObjects_(SHEETS.STAFF);
+  const requests = readObjects_(SHEETS.REQUESTS);
+  const pairs = readObjects_(SHEETS.PAIRS).filter(p => p.status === "active");
+  const activeStaff = staff.filter(isStaffActive_);
+  return {
+    isAdmin: true,
+    staff: staff.map(s => ({ ...publicStaff_(s), active: isStaffActive_(s) })),
+    stats: {
+      totalStaff: activeStaff.length,
+      inactiveStaff: staff.length - activeStaff.length,
+      pendingRequests: requests.filter(r => r.status === "pending").length,
+      activePairs: pairs.length
+    }
+  };
+}
+
+function setStaffStatus_(actor, email, active) {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail) throw new Error("กรุณาระบุอีเมลบุคลากร");
+  const exists = readObjects_(SHEETS.STAFF).some(s => String(s.email).trim().toLowerCase() === normalizedEmail);
+  if (!exists) throw new Error("ไม่พบข้อมูลบุคลากร");
+  updateById_(SHEETS.STAFF, "email", normalizedEmail, { active, updatedAt: new Date() });
+  audit_(actor, active ? "ACTIVATE_STAFF" : "DEACTIVATE_STAFF", { email: normalizedEmail });
+  return { message: active ? "เปิดใช้งานบุคลากรแล้ว" : "ปิดใช้งานบุคลากรแล้ว" };
+}
+
 function requestPair_(actor, target) {
   if (!target || target === actor) throw new Error("ไม่สามารถส่งคำขอให้บัญชีตัวเองได้");
-  const staff = readObjects_(SHEETS.STAFF).filter(s => String(s.active).toLowerCase() !== "false" && s.active !== 0);
+  const staff = readObjects_(SHEETS.STAFF).filter(isStaffActive_);
   const me = staff.find(s => String(s.email).toLowerCase() === actor);
   const other = staff.find(s => String(s.email).toLowerCase() === target);
   if (!me || !other) throw new Error("ไม่พบข้อมูลบุคลากร");
@@ -231,6 +269,10 @@ function isAdmin_(email) {
 }
 function requireAdmin_(email) {
   if (!isAdmin_(email)) throw new Error("เฉพาะผู้ดูแลระบบเท่านั้นที่ดำเนินการนี้ได้");
+}
+function isStaffActive_(staff) {
+  const active = String(staff.active).trim().toLowerCase();
+  return active !== "false" && active !== "0";
 }
 function publicStaff_(s) {
   return { email:s.email, name:s.name, gender:s.gender, department:s.department, position:s.position, photoUrl:s.photoUrl || "" };

@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 
@@ -66,7 +67,7 @@ export default function Home() {
   const filtered = data.staff.filter(p => p.email.toLowerCase() !== email.toLowerCase() && [p.name,p.department,p.position].join(" ").toLowerCase().includes(search.toLowerCase()));
   return <main className="shell">
     <header className="top"><div className="brand"><div className="logo">KU</div><div><h1>LLLdo KU Roommate</h1><div className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</div></div></div>
-      <div className="row"><span className="sub">{session.user?.name || email}</span><button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button></div>
+      <div className="row"><span className="sub">{session.user?.name || email}</span>{data.isAdmin && <Link className="btn secondary" href="/admin">แดชบอร์ดผู้ดูแล</Link>}<button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button></div>
     </header>
     {message && <div className="notice">{message}</div>}
     <section className="panel"><div className="row"><div><h2>ค้นหาเพื่อนร่วมห้อง</h2><div className="sub">เลือกบุคลากรที่ยังพร้อมจับคู่ แล้วส่งคำขอเพื่อรอการยืนยัน</div></div><button className="btn secondary" disabled={loading} onClick={refresh}>รีเฟรช</button></div>
@@ -84,17 +85,6 @@ export default function Home() {
       <div className="panel"><h2>คำขอที่ส่งไป</h2>{data.outgoing.length ? data.outgoing.map(r=><div key={r.id} className="person" style={{marginTop:10}}><div><b>{r.toName}</b><p>{r.toEmail}</p><span className="status">รอการตอบรับ</span></div><button className="btn danger" disabled={busy} onClick={()=>act("cancel",{requestId:r.id})}>ยกเลิก</button></div>) : <div className="empty">ยังไม่มีคำขอที่รออยู่</div>}</div>
     </section>
     <section className="panel"><h2>คู่พักที่ยืนยันแล้ว</h2>{data.pairs.length ? <div className="grid">{data.pairs.map(p=><div className="person" key={p.id}><div><b>{p.member1Name} + {p.member2Name}</b><p>{p.member1Email} / {p.member2Email}</p><span className="status">จับคู่สำเร็จ</span></div></div>)}</div> : <div className="empty">ยังไม่มีคู่พักที่ยืนยันแล้ว</div>}</section>
-    {data.isAdmin && <AdminPanel act={act} busy={busy}/>}
     <footer className="sub" style={{textAlign:"center",padding:20}}>LLLdo KU Roommate · สำหรับบุคลากร</footer>
   </main>;
-}
-
-function AdminPanel({act,busy}:{act:(a:string,p?:Record<string,unknown>)=>Promise<void>;busy:boolean}) {
-  const [name,setName]=useState(""); const [staffEmail,setStaffEmail]=useState(""); const [gender,setGender]=useState("หญิง"); const [department,setDepartment]=useState("");
-  return <section className="panel"><h2>จัดการบุคลากร (ผู้ดูแลระบบ)</h2><div className="grid">
-    <input className="field" placeholder="ชื่อ-นามสกุล" value={name} onChange={e=>setName(e.target.value)}/>
-    <input className="field" placeholder="อีเมล Google" value={staffEmail} onChange={e=>setStaffEmail(e.target.value)}/>
-    <input className="field" placeholder="หน่วยงาน" value={department} onChange={e=>setDepartment(e.target.value)}/>
-    <select className="field" value={gender} onChange={e=>setGender(e.target.value)}><option>หญิง</option><option>ชาย</option><option>ไม่ระบุ</option></select>
-  </div><button className="btn" style={{marginTop:12}} disabled={busy||!name||!staffEmail} onClick={async()=>{await act("adminAddStaff",{staff:{name,email:staffEmail,gender,department}});setName("");setStaffEmail("");setDepartment("");}}>เพิ่มบุคลากร</button></section>;
 }

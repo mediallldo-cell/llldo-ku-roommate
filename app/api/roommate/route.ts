@@ -28,10 +28,11 @@ type AppsScriptResponse = {
   ok?: boolean;
   error?: string;
   message?: string;
-  staff?: AppsScriptStaff[];
+  staff?: Array<AppsScriptStaff & { active?: boolean }>;
   received?: AppsScriptRequest[];
   sent?: AppsScriptRequest[];
   pair?: { id: string; memberEmails?: string[]; memberNames?: string[] } | null;
+  stats?: { totalStaff: number; inactiveStaff: number; pendingRequests: number; activePairs: number };
   isAdmin?: boolean;
 };
 
@@ -105,7 +106,9 @@ export async function POST(request: Request) {
       accept: { action: "respondRequest", fields: { requestId: body.requestId, decision: "accept" } },
       reject: { action: "respondRequest", fields: { requestId: body.requestId, decision: "reject" } },
       cancel: { action: "cancelRequest", fields: { requestId: body.requestId } },
-      adminAddStaff: { action: "addStaff", fields: { staff: body.staff, photoBase64: body.photoBase64, mimeType: body.mimeType } }
+      adminAddStaff: { action: "addStaff", fields: { staff: body.staff, photoBase64: body.photoBase64, mimeType: body.mimeType } },
+      adminDashboard: { action: "adminDashboard" },
+      adminSetStaffStatus: { action: "setStaffStatus", fields: { email: body.email, active: body.active } }
     };
     const mapped = actions[requestedAction];
     if (!mapped) {
@@ -135,6 +138,9 @@ export async function POST(request: Request) {
 
     if (requestedAction === "bootstrap") {
       return NextResponse.json(mapSnapshot(data));
+    }
+    if (requestedAction === "adminDashboard") {
+      return NextResponse.json(data);
     }
     return NextResponse.json({ message: data.message || "ดำเนินการเรียบร้อย" });
   } catch (error) {
