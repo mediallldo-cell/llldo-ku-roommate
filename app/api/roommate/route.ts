@@ -8,7 +8,6 @@ type Body = Record<string, unknown>;
 type AppsScriptStaff = {
   email: string;
   name: string;
-  gender?: string;
   department?: string;
   position?: string;
   photoUrl?: string;
@@ -126,7 +125,6 @@ function mapSnapshot(data: AppsScriptResponse) {
   const staff = Array.isArray(data.staff) ? data.staff.map((person) => ({
     email: person.email,
     name: person.name,
-    gender: person.gender,
     department: person.department,
     position: person.position,
     photo: person.photoUrl || "",
@@ -201,14 +199,7 @@ export async function POST(request: Request) {
       bootstrap: { action: "snapshot" },
       request: { action: "requestPair", fields: { targetEmail: body.toEmail } },
       accept: { action: "respondRequest", fields: { requestId: body.requestId, decision: "accept" } },
-      claimRosterEntry: {
-        action: "claimRosterEntry",
-        fields: {
-          rosterId: body.rosterId,
-          gender: body.gender,
-          accountName: session.user?.name || ""
-        }
-      },
+      selectSelf: { action: "selectSelf", fields: { rosterId: body.rosterId } },
       reject: { action: "respondRequest", fields: { requestId: body.requestId, decision: "reject" } },
       cancel: { action: "cancelRequest", fields: { requestId: body.requestId } },
       adminAddStaff: { action: "addStaff", fields: { staff: body.staff, photoBase64: body.photoBase64, mimeType: body.mimeType } },

@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type ChangeEvent, type FormEvent, type MouseEvent } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import ExcelJS from "exceljs";
+import { playUiSound } from "@/lib/ui-sound";
 
 type AdminStaff = {
   email: string;
   name: string;
-  gender?: string;
   department?: string;
   position?: string;
   rosterId: string;
@@ -73,11 +73,18 @@ export default function AdminPage() {
   const [editingEmail, setEditingEmail] = useState("");
   const [name, setName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
-  const [gender, setGender] = useState("หญิง");
   const [department, setDepartment] = useState("");
   const [position, setPosition] = useState("");
   const [editingRosterId, setEditingRosterId] = useState("");
   const [importing, setImporting] = useState(false);
+
+  function handleButtonSound(event: MouseEvent<HTMLElement>) {
+    if (event.target instanceof Element && event.target.closest("button, a.btn")) playUiSound();
+  }
+
+  function handleSelectSound(event: ChangeEvent<HTMLElement>) {
+    if (event.target instanceof HTMLSelectElement) playUiSound();
+  }
 
   async function loadDashboard() {
     const result = await requestApi<DashboardData>("adminDashboard");
@@ -108,7 +115,6 @@ export default function AdminPage() {
     setEditingEmail("");
     setName("");
     setStaffEmail("");
-    setGender("หญิง");
     setDepartment("");
     setPosition("");
   }
@@ -119,7 +125,7 @@ export default function AdminPage() {
     setMessage("");
     try {
       const result = await requestApi<ApiResult>("adminAddStaff", {
-        staff: { name, email: staffEmail, gender, department, position, rosterId: editingRosterId }
+        staff: { name, email: staffEmail, department, position, rosterId: editingRosterId }
       });
       setMessage(result.message || "บันทึกข้อมูลบุคลากรแล้ว");
       resetForm();
@@ -132,7 +138,7 @@ export default function AdminPage() {
   }
 
   async function importSeminarRoster() {
-    if (!window.confirm("นำเข้ารายชื่อและฝ่ายจากเว็บสัมมนา? รายการใหม่จะยังปิดใช้งานจนกว่าจะกรอกอีเมลและกลุ่มเพศให้ครบ")) return;
+    if (!window.confirm("นำเข้ารายชื่อและฝ่ายจากเว็บสัมมนา? ผู้ใช้งานจะเลือกชื่อตัวเองและเชื่อมบัญชีจากหน้าแรก")) return;
     setImporting(true);
     setMessage("");
     try {
@@ -231,10 +237,10 @@ export default function AdminPage() {
   }
 
   if (status === "loading" || (status === "authenticated" && loading)) {
-    return <main className="shell"><div className="panel">กำลังโหลดแดชบอร์ด...</div></main>;
+    return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><div className="panel">กำลังโหลดแดชบอร์ด...</div></main>;
   }
   if (!session) {
-    return <main className="shell"><section className="panel" style={{ maxWidth: 520, margin: "12vh auto", textAlign: "center", padding: 40 }}>
+    return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><section className="panel" style={{ maxWidth: 520, margin: "12vh auto", textAlign: "center", padding: 40 }}>
       <h1>แดชบอร์ดผู้ดูแล</h1>
       <p className="sub">กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแล</p>
       <button className="btn" onClick={() => signIn("google")}>เข้าสู่ระบบด้วย Google</button>
@@ -242,7 +248,7 @@ export default function AdminPage() {
   }
 
   if (!dashboard) {
-    return <main className="shell"><section className="panel">
+    return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><section className="panel">
       <div className="row"><h1>เข้าใช้งานแดชบอร์ดไม่ได้</h1><Link className="btn secondary" href="/">กลับหน้าหลัก</Link></div>
       <p className="notice">{message || "บัญชีนี้ไม่มีสิทธิ์ผู้ดูแลระบบ"}</p>
     </section></main>;
@@ -254,7 +260,7 @@ export default function AdminPage() {
   const staffGroups = [...new Set(filteredStaff.map((staff) => staff.department || "ไม่ระบุฝ่าย"))]
     .sort((a, b) => a.localeCompare(b, "th"));
 
-  return <main className="shell">
+  return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}>
     <header className="top">
       <div className="brand"><div className="logo">KU</div><div><h1>แดชบอร์ดผู้ดูแล</h1><div className="sub">จัดการบุคลากรและภาพรวมระบบ</div></div></div>
       <div className="row">
@@ -269,14 +275,14 @@ export default function AdminPage() {
     <section className="grid" aria-label="ภาพรวมระบบ">
       <article className="panel"><div className="sub">บุคลากรที่ใช้งาน</div><h2>{dashboard.stats.totalStaff}</h2></article>
       <article className="panel"><div className="sub">บุคลากรที่ปิดใช้งาน</div><h2>{dashboard.stats.inactiveStaff}</h2></article>
-      <article className="panel"><div className="sub">รายชื่อที่รอเติมอีเมล/เพศ</div><h2>{dashboard.stats.incompleteStaff}</h2></article>
+      <article className="panel"><div className="sub">รายชื่อที่ยังไม่เชื่อมบัญชี</div><h2>{dashboard.stats.incompleteStaff}</h2></article>
       <article className="panel"><div className="sub">คำขอที่รอการตอบรับ</div><h2>{dashboard.stats.pendingRequests}</h2></article>
       <article className="panel"><div className="sub">คู่พักที่ยืนยันแล้ว</div><h2>{dashboard.stats.activePairs}</h2></article>
     </section>
 
     <section className="panel">
       <div className="row">
-        <div><h2>{editingRosterId ? "แก้ไขข้อมูลบุคลากร" : "เพิ่มบุคลากร"}</h2><div className="sub">กรอกอีเมลและกลุ่มเพศเพื่อเปิดใช้บัญชีสำหรับจับคู่</div></div>
+        <div><h2>{editingRosterId ? "แก้ไขข้อมูลบุคลากร" : "เพิ่มบุคลากร"}</h2><div className="sub">กรอกอีเมลและชื่อเพื่อเปิดใช้บัญชีสำหรับจับคู่</div></div>
         {editingRosterId && <button className="btn secondary" type="button" onClick={resetForm}>ยกเลิกการแก้ไข</button>}
       </div>
       <form onSubmit={saveStaff}>
@@ -285,9 +291,6 @@ export default function AdminPage() {
           <input className="field" type="email" placeholder="อีเมล Google" value={staffEmail} onChange={(event) => setStaffEmail(event.target.value)} required disabled={Boolean(editingEmail)} />
           <input className="field" placeholder="ฝ่าย" value={department} onChange={(event) => setDepartment(event.target.value)} />
           <input className="field" placeholder="ตำแหน่ง" value={position} onChange={(event) => setPosition(event.target.value)} />
-          <select className="field" value={gender} onChange={(event) => setGender(event.target.value)}>
-            <option>หญิง</option><option>ชาย</option><option>ไม่ระบุ</option>
-          </select>
         </div>
         <button className="btn" style={{ marginTop: 12 }} disabled={busy}>
           {busy ? "กำลังบันทึก..." : editingRosterId ? "บันทึกการแก้ไข" : "เพิ่มบุคลากร"}
@@ -319,7 +322,7 @@ export default function AdminPage() {
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{staff.email || "รอระบุอีเมล"}</td>
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{staff.department || "—"}</td>
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{staff.position || "—"}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}><span className="status" style={staff.active ? undefined : { background: "#fff0ed", color: "#b63b2d" }}>{staff.active ? "ใช้งาน" : staff.complete ? "ปิดใช้งาน" : "รอข้อมูลอีเมล/เพศ"}</span></td>
+            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}><span className="status" style={staff.active ? undefined : { background: "#fff0ed", color: "#b63b2d" }}>{staff.active ? "ใช้งาน" : staff.complete ? "ปิดใช้งาน" : "ยังไม่เชื่อมบัญชี"}</span></td>
             <td className="no-print" style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>
               <div className="row" style={{ justifyContent: "flex-start" }}>
                 <button className="btn secondary" disabled={busy} onClick={() => {
@@ -327,7 +330,6 @@ export default function AdminPage() {
                   setEditingEmail(staff.email);
                   setStaffEmail(staff.email);
                   setName(staff.name);
-                  setGender(staff.gender || "ไม่ระบุ");
                   setDepartment(staff.department || "");
                   setPosition(staff.position || "");
                 }}>แก้ไข</button>

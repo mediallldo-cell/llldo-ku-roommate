@@ -14,7 +14,7 @@ const HEADERS = {
 function doGet() {
   try {
     const ss = getSpreadsheet_();
-    return json_({ ok: true, service: "LLLdo KU Roommate API", version: "1.1.0", spreadsheet: ss.getName() });
+    return json_({ ok: true, service: "LLLdo KU Roommate API", version: "1.2.0", spreadsheet: ss.getName() });
   } catch (err) {
     return json_({ ok: false, error: err.message || String(err) });
   }
@@ -34,15 +34,10 @@ function doPost(e) {
     let result;
     if (action === "snapshot") {
       result = snapshot_(actor);
-    } else if (action === "claimRosterEntry") {
+    } else if (action === "selectSelf") {
       lock.waitLock(20000);
       try {
-        result = claimRosterEntry_(
-          actor,
-          String(body.rosterId || ""),
-          String(body.gender || ""),
-          String(body.accountName || "")
-        );
+        result = selectSelf_(actor, String(body.rosterId || ""));
       } finally {
         lock.releaseLock();
       }
@@ -158,7 +153,7 @@ function snapshot_(actor) {
     busy.add(String(r.requesterEmail).toLowerCase());
     busy.add(String(r.targetEmail).toLowerCase());
   });
-  const sameGender = staff.filter(s => s.gender === me.gender &&
+  const availableStaff = staff.filter(s =>
     String(s.email).toLowerCase() !== actor && !busy.has(String(s.email).toLowerCase()));
   const decorate = r => ({ ...r, requesterName: nameFor_(staff, r.requesterEmail), targetName: nameFor_(staff, r.targetEmail) });
   const pairRow = pairs.find(p => parseEmails_(p.memberEmails).includes(actor));
@@ -173,16 +168,15 @@ function snapshot_(actor) {
     registered: true,
     isAdmin: isAdmin_(actor),
     roster,
-    staff: sameGender.map(publicStaff_),
+    staff: availableStaff.map(publicStaff_),
     sent: requests.filter(r => r.status === "pending" && String(r.requesterEmail).toLowerCase() === actor).map(decorate),
     received: requests.filter(r => r.status === "pending" && String(r.targetEmail).toLowerCase() === actor).map(decorate),
     pair
   };
 }
 
-function claimRosterEntry_(actor, rosterId, gender, accountName) {
+function selectSelf_(actor, rosterId) {
   if (!rosterId) throw new Error("กรุณาเลือกชื่อตัวเองจากรายชื่อ");
-  if (!["ชาย","หญิง","ไม่ระบุ"].includes(gender)) throw new Error("กรุณาเลือกกลุ่มเพศ");
   const staff = readObjects_(SHEETS.STAFF);
   const existingAccount = staff.find(s => String(s.email || "").trim().toLowerCase() === actor);
   const target = staff.find(s => String(s.rosterId || "") === rosterId);
@@ -194,25 +188,13 @@ function claimRosterEntry_(actor, rosterId, gender, accountName) {
     throw new Error("บัญชีนี้เชื่อมกับรายชื่อแล้ว หากข้อมูลไม่ถูกต้องกรุณาติดต่อผู้ดูแลระบบ");
   }
   if (String(target.email || "").trim()) throw new Error("รายชื่อนี้มีบัญชีลงทะเบียนแล้ว กรุณาเลือกชื่อตัวเองให้ถูกต้อง");
-  if (!normalizePersonName_(target.name) || normalizePersonName_(target.name) !== normalizePersonName_(accountName)) {
-    throw new Error("ชื่อบัญชี Google ไม่ตรงกับรายชื่อ กรุณาติดต่อผู้ดูแลระบบเพื่อเชื่อมบัญชี");
-  }
   updateById_(SHEETS.STAFF, "rosterId", rosterId, {
     email: actor,
-    gender,
     active: true,
     updatedAt: new Date()
   });
-  audit_(actor, "CLAIM_ROSTER_ENTRY", { rosterId });
-  return { message: "บันทึกชื่อและบัญชี Google ของคุณแล้ว" };
-}
-
-function normalizePersonName_(value) {
-  return String(value || "")
-    .trim()
-    .replace(/^(?:(?:รองศาสตราจารย์|ผู้ช่วยศาสตราจารย์|ศาสตราจารย์|ผศ|รศ|ศ|ดร|นาย|นางสาว|นาง|น\.ส)\.?\s*)+/i, "")
-    .replace(/[\s.·,()]/g, "")
-    .toLowerCase();
+  audit_(actor, "SELECT_SELF", { rosterId });
+  return { message: "บันทึกชื่อและอีเมลจากบัญชี Google แล้ว" };
 }
 
 function adminDashboard_() {
@@ -342,9 +324,6 @@ function setStaffStatus_(actor, email, active) {
   const staff = readObjects_(SHEETS.STAFF).find(s => String(s.email).trim().toLowerCase() === normalizedEmail);
   if (!staff) throw new Error("ไม่พบข้อมูลบุคลากร");
   if (active && !String(staff.name || "").trim()) throw new Error("กรุณากรอกชื่อบุคลากรก่อนเปิดใช้งาน");
-  if (active && !["ชาย","หญิง","ไม่ระบุ"].includes(String(staff.gender || "").trim())) {
-    throw new Error("กรุณากรอกกลุ่มเพศก่อนเปิดใช้งาน");
-  }
   updateById_(SHEETS.STAFF, "email", normalizedEmail, { active, updatedAt: new Date() });
   audit_(actor, active ? "ACTIVATE_STAFF" : "DEACTIVATE_STAFF", { email: normalizedEmail });
   return { message: active ? "เปิดใช้งานบุคลากรแล้ว" : "ปิดใช้งานบุคลากรแล้ว" };
@@ -356,7 +335,6 @@ function requestPair_(actor, target) {
   const me = staff.find(s => String(s.email).toLowerCase() === actor);
   const other = staff.find(s => String(s.email).toLowerCase() === target);
   if (!me || !other) throw new Error("ไม่พบข้อมูลบุคลากร");
-  if (me.gender !== other.gender) throw new Error("สามารถจับคู่ได้เฉพาะบุคลากรในกลุ่มเพศเดียวกัน");
   if (isBusy_(actor) || isBusy_(target)) throw new Error("คุณหรือบุคลากรที่เลือกมีคำขอค้างอยู่หรือจับคู่แล้ว");
   const id = Utilities.getUuid();
   const now = new Date();
@@ -408,7 +386,7 @@ function respondRequest_(actor, requestId, decision) {
     sendMail_(requesterEmail, "คำขอจับคู่ไม่ได้รับการยืนยัน",
       mailHtml_("คำขอจับคู่ไม่ได้รับการยืนยัน", "<p>คำขอจับคู่ของคุณไม่ได้รับการยืนยัน คุณสามารถกลับไปเลือกบุคลากรท่านอื่นได้</p>", "#b65a55"));
   }
-  return { message: decision === "accept" ? "ยืนยันการจับคู่สำเร็จ" : "ปฏิเสธคำขอแล้ว" };
+  return { message: decision === "accept" ? "ยืนยันการจับคู่สำเร็จ" : "ยกเลิกคำขอแล้ว" };
 }
 
 function cancelRequest_(actor, requestId) {
@@ -426,9 +404,8 @@ function addStaff_(form, photoBase64, mimeType, actor) {
   const email = String(form.email || "").trim().toLowerCase();
   const rosterId = String(form.rosterId || "").trim();
   const name = String(form.name || "").trim();
-  const gender = String(form.gender || "").trim();
-  if (!email || !name || !["ชาย","หญิง","ไม่ระบุ"].includes(gender)) {
-    throw new Error("กรุณากรอกอีเมล ชื่อ และกลุ่มเพศให้ครบถ้วน");
+  if (!email || !name) {
+    throw new Error("กรุณากรอกอีเมลและชื่อให้ครบถ้วน");
   }
   let photoUrl = "";
   if (photoBase64) {
@@ -451,7 +428,7 @@ function addStaff_(form, photoBase64, mimeType, actor) {
   }
   const now = new Date();
   const values = {
-    email, name, gender,
+    email, name,
     department: String(form.department || ""),
     position: String(form.position || ""),
     photoUrl: photoUrl || (existing ? existing.photoUrl : ""),
@@ -488,11 +465,10 @@ function isStaffActive_(staff) {
   return active !== "false" && active !== "0" && isStaffComplete_(staff);
 }
 function isStaffComplete_(staff) {
-  return Boolean(String(staff.email || "").trim() && String(staff.name || "").trim()) &&
-    ["ชาย","หญิง","ไม่ระบุ"].includes(String(staff.gender || "").trim());
+  return Boolean(String(staff.email || "").trim() && String(staff.name || "").trim());
 }
 function publicStaff_(s) {
-  return { email:s.email, name:s.name, gender:s.gender, department:s.department, position:s.position, photoUrl:s.photoUrl || "" };
+  return { email:s.email, name:s.name, department:s.department, position:s.position, photoUrl:s.photoUrl || "" };
 }
 function nameFor_(staff,email) {
   const s = staff.find(x => String(x.email).toLowerCase() === String(email).toLowerCase());
