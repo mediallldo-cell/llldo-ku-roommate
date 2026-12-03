@@ -1,0 +1,304 @@
+/**
+ * LLLdo KU Roommate — Google Apps Script backend (standalone project)
+ * Script Properties required: SPREADSHEET_ID, API_SECRET, ADMIN_EMAILS
+ * Optional: PHOTO_FOLDER_ID
+ */
+const SHEETS = { STAFF: "Staff", REQUESTS: "Requests", PAIRS: "Pairs", AUDIT: "AuditLog" };
+const HEADERS = {
+  Staff: ["email","name","gender","department","position","photoUrl","active","createdAt","updatedAt"],
+  Requests: ["id","requesterEmail","targetEmail","status","createdAt","updatedAt"],
+  Pairs: ["id","memberEmails","memberNames","status","createdAt"],
+  AuditLog: ["id","actorEmail","action","details","createdAt"]
+};
+
+function doGet() {
+  try {
+    const ss = getSpreadsheet_();
+    return json_({ ok: true, service: "LLLdo KU Roommate API", version: "1.1.0", spreadsheet: ss.getName() });
+  } catch (err) {
+    return json_({ ok: false, error: err.message || String(err) });
+  }
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+    const expected = PropertiesService.getScriptProperties().getProperty("API_SECRET");
+    if (!expected || !safeEqual_(String(body.apiKey || ""), expected)) throw new Error("API key ไม่ถูกต้องหรือยังไม่ได้ตั้งค่า");
+    const actor = String(body.actorEmail || "").trim().toLowerCase();
+    if (!actor) throw new Error("ไม่พบอีเมลผู้ใช้งาน");
+    ensureSheets_();
+
+    const action = String(body.action || "");
+    let result;
+    if (action === "snapshot") {
+      result = snapshot_(actor);
+    } else if (["requestPair","respondRequest","cancelRequest"].includes(action)) {
+      lock.waitLock(20000);
+      try {
+        if (action === "requestPair") result = requestPair_(actor, String(body.targetEmail || "").trim().toLowerCase());
+        if (action === "respondRequest") result = respondRequest_(actor, String(body.requestId || ""), String(body.decision || ""));
+        if (action === "cancelRequest") result = cancelRequest_(actor, String(body.requestId || ""));
+      } finally {
+        lock.releaseLock();
+      }
+    } else if (action === "addStaff") {
+      requireAdmin_(actor);
+      result = addStaff_(body.staff || {}, String(body.photoBase64 || ""), String(body.mimeType || ""), actor);
+    } else {
+      throw new Error("ไม่รู้จักคำสั่งที่ร้องขอ");
+    }
+    return json_({ ok: true, ...result });
+  } catch (err) {
+    return json_({ ok: false, error: err && err.message ? err.message : String(err) });
+  }
+}
+
+function setupRoommateSheets() {
+  ensureSheets_();
+  return "สร้างชีต Staff, Requests, Pairs และ AuditLog เรียบร้อย";
+}
+
+function getSpreadsheet_() {
+  const id = PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID");
+  if (!id) throw new Error("กรุณากำหนด SPREADSHEET_ID ใน Script Properties");
+  return SpreadsheetApp.openById(id);
+}
+
+function ensureSheets_() {
+  const ss = getSpreadsheet_();
+  Object.keys(HEADERS).forEach(name => {
+    let sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name);
+    if (sh.getLastRow() === 0) {
+      sh.appendRow(HEADERS[name]);
+      sh.setFrozenRows(1);
+      sh.getRange(1,1,1,HEADERS[name].length).setFontWeight("bold").setBackground("#eeeafd");
+    }
+  });
+}
+
+function snapshot_(actor) {
+  const staff = readObjects_(SHEETS.STAFF).filter(s => String(s.active).toLowerCase() !== "false" && s.active !== 0);
+  const me = staff.find(s => String(s.email).toLowerCase() === actor);
+  if (!me) throw new Error("ไม่พบข้อมูลบัญชีนี้ในทะเบียนบุคลากร กรุณาติดต่อผู้ดูแลระบบ");
+  const requests = readObjects_(SHEETS.REQUESTS);
+  const pairs = readObjects_(SHEETS.PAIRS).filter(p => p.status === "active");
+  const busy = new Set();
+  pairs.forEach(p => parseEmails_(p.memberEmails).forEach(email => busy.add(email)));
+  requests.filter(r => r.status === "pending").forEach(r => {
+    busy.add(String(r.requesterEmail).toLowerCase());
+    busy.add(String(r.targetEmail).toLowerCase());
+  });
+  const sameGender = staff.filter(s => s.gender === me.gender &&
+    String(s.email).toLowerCase() !== actor && !busy.has(String(s.email).toLowerCase()));
+  const decorate = r => ({ ...r, requesterName: nameFor_(staff, r.requesterEmail), targetName: nameFor_(staff, r.targetEmail) });
+  const pairRow = pairs.find(p => parseEmails_(p.memberEmails).includes(actor));
+  const pair = pairRow ? {
+    id: pairRow.id,
+    memberEmails: parseEmails_(pairRow.memberEmails),
+    memberNames: parseStringArray_(pairRow.memberNames)
+  } : null;
+  return {
+    me: publicStaff_(me),
+    isAdmin: isAdmin_(actor),
+    staff: sameGender.map(publicStaff_),
+    sent: requests.filter(r => String(r.requesterEmail).toLowerCase() === actor).map(decorate),
+    received: requests.filter(r => String(r.targetEmail).toLowerCase() === actor).map(decorate),
+    pair
+  };
+}
+
+function requestPair_(actor, target) {
+  if (!target || target === actor) throw new Error("ไม่สามารถส่งคำขอให้บัญชีตัวเองได้");
+  const staff = readObjects_(SHEETS.STAFF).filter(s => String(s.active).toLowerCase() !== "false" && s.active !== 0);
+  const me = staff.find(s => String(s.email).toLowerCase() === actor);
+  const other = staff.find(s => String(s.email).toLowerCase() === target);
+  if (!me || !other) throw new Error("ไม่พบข้อมูลบุคลากร");
+  if (me.gender !== other.gender) throw new Error("สามารถจับคู่ได้เฉพาะบุคลากรในกลุ่มเพศเดียวกัน");
+  if (isBusy_(actor) || isBusy_(target)) throw new Error("คุณหรือบุคลากรที่เลือกมีคำขอค้างอยู่หรือจับคู่แล้ว");
+  const id = Utilities.getUuid();
+  const now = new Date();
+  append_(SHEETS.REQUESTS, [id, actor, target, "pending", now, now]);
+  audit_(actor, "REQUEST_PAIR", { requestId:id, targetEmail:target });
+  sendMail_(other.email, "มีคำขอจับคู่เพื่อนร่วมห้อง", mailHtml_("มีคำขอจับคู่ใหม่",
+    `<p>${escapeHtml_(me.name)} ส่งคำขอจับคู่เพื่อนร่วมห้องกับคุณ</p><p>กรุณาเข้าสู่ระบบ LLLdo KU Roommate เพื่อยืนยันหรือปฏิเสธคำขอ</p>`, "#6658b8"));
+  return { message: "ส่งคำขอจับคู่แล้ว" };
+}
+
+function respondRequest_(actor, requestId, decision) {
+  if (!["accept","reject"].includes(decision)) throw new Error("การตอบรับไม่ถูกต้อง");
+  const rows = readObjects_(SHEETS.REQUESTS);
+  const row = rows.find(r => String(r.id) === requestId);
+  if (!row) throw new Error("ไม่พบคำขอนี้");
+  if (String(row.targetEmail).toLowerCase() !== actor) throw new Error("คุณไม่มีสิทธิ์ตอบคำขอนี้");
+  if (row.status !== "pending") throw new Error("คำขอนี้ได้รับการดำเนินการไปแล้ว");
+
+  const requesterEmail = String(row.requesterEmail).toLowerCase();
+  if (decision === "accept" && (isInPair_(actor) || isInPair_(requesterEmail))) {
+    throw new Error("ไม่สามารถยืนยันได้ เนื่องจากมีการจับคู่ไปแล้ว");
+  }
+
+  const now = new Date();
+  const staff = readObjects_(SHEETS.STAFF);
+  const requester = staff.find(s => String(s.email).toLowerCase() === requesterEmail);
+  const target = staff.find(s => String(s.email).toLowerCase() === actor);
+  updateById_(SHEETS.REQUESTS, "id", requestId, {
+    status: decision === "accept" ? "accepted" : "rejected",
+    updatedAt: now
+  });
+
+  if (decision === "accept") {
+    const pairId = Utilities.getUuid();
+    append_(SHEETS.PAIRS, [
+      pairId,
+      JSON.stringify([requesterEmail, actor]),
+      JSON.stringify([requester ? requester.name : requesterEmail, target ? target.name : actor]),
+      "active",
+      now
+    ]);
+    audit_(actor, "ACCEPT_PAIR", { requestId, pairId });
+    const html = mailHtml_("ยืนยันการจับคู่สำเร็จ",
+      `<p>คุณและ ${escapeHtml_(requester ? requester.name : requesterEmail)} ยืนยันการจับคู่เพื่อนร่วมห้องเรียบร้อยแล้ว</p><p>ระบบบันทึกสถานะการจับคู่สำเร็จแล้ว</p>`, "#23845f");
+    sendMail_(actor, "ยืนยันการจับคู่สำเร็จ — LLLdo KU Roommate", html);
+    sendMail_(requesterEmail, "ยืนยันการจับคู่สำเร็จ — LLLdo KU Roommate", html);
+  } else {
+    audit_(actor, "REJECT_PAIR", { requestId });
+    sendMail_(requesterEmail, "คำขอจับคู่ไม่ได้รับการยืนยัน",
+      mailHtml_("คำขอจับคู่ไม่ได้รับการยืนยัน", "<p>คำขอจับคู่ของคุณไม่ได้รับการยืนยัน คุณสามารถกลับไปเลือกบุคลากรท่านอื่นได้</p>", "#b65a55"));
+  }
+  return { message: decision === "accept" ? "ยืนยันการจับคู่สำเร็จ" : "ปฏิเสธคำขอแล้ว" };
+}
+
+function cancelRequest_(actor, requestId) {
+  const rows = readObjects_(SHEETS.REQUESTS);
+  const row = rows.find(r => String(r.id) === requestId);
+  if (!row) throw new Error("ไม่พบคำขอนี้");
+  if (String(row.requesterEmail).toLowerCase() !== actor) throw new Error("คุณไม่มีสิทธิ์ยกเลิกคำขอนี้");
+  if (row.status !== "pending") throw new Error("คำขอนี้ไม่อยู่ในสถานะรอการตอบรับแล้ว");
+  updateById_(SHEETS.REQUESTS, "id", requestId, { status: "cancelled", updatedAt: new Date() });
+  audit_(actor, "CANCEL_REQUEST", { requestId });
+  return { message: "ยกเลิกคำขอแล้ว" };
+}
+
+function addStaff_(form, photoBase64, mimeType, actor) {
+  const email = String(form.email || "").trim().toLowerCase();
+  const name = String(form.name || "").trim();
+  const gender = String(form.gender || "").trim();
+  if (!email || !name || !["ชาย","หญิง"].includes(gender)) {
+    throw new Error("กรุณากรอกอีเมล ชื่อ และกลุ่มเพศ (ชาย/หญิง) ให้ครบถ้วน");
+  }
+  let photoUrl = "";
+  if (photoBase64) {
+    const folderId = PropertiesService.getScriptProperties().getProperty("PHOTO_FOLDER_ID");
+    if (!folderId) throw new Error("ยังไม่ได้กำหนด PHOTO_FOLDER_ID ใน Script Properties");
+    const bytes = Utilities.base64Decode(photoBase64);
+    const blob = Utilities.newBlob(bytes, mimeType || "image/jpeg", "staff-" + email.replace(/[^a-z0-9]/gi,"_"));
+    const file = DriveApp.getFolderById(folderId).createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    photoUrl = "https://drive.google.com/uc?export=view&id=" + file.getId();
+  }
+  const existing = readObjects_(SHEETS.STAFF).find(s => String(s.email).toLowerCase() === email);
+  const now = new Date();
+  const values = {
+    email, name, gender,
+    department: String(form.department || ""),
+    position: String(form.position || ""),
+    photoUrl: photoUrl || (existing ? existing.photoUrl : ""),
+    active: true,
+    createdAt: existing ? existing.createdAt : now,
+    updatedAt: now
+  };
+  if (existing) updateById_(SHEETS.STAFF, "email", email, values);
+  else append_(SHEETS.STAFF, HEADERS.Staff.map(h => values[h] ?? ""));
+  audit_(actor, "ADD_OR_UPDATE_STAFF", { email });
+  return { message: "บันทึกข้อมูลบุคลากรแล้ว" };
+}
+
+function isBusy_(email) {
+  const normalized = String(email).toLowerCase();
+  if (isInPair_(normalized)) return true;
+  return readObjects_(SHEETS.REQUESTS).some(r => r.status === "pending" &&
+    [r.requesterEmail,r.targetEmail].some(v => String(v).toLowerCase() === normalized));
+}
+function isInPair_(email) {
+  return readObjects_(SHEETS.PAIRS).some(p => p.status === "active" && parseEmails_(p.memberEmails).includes(String(email).toLowerCase()));
+}
+function isAdmin_(email) {
+  return (PropertiesService.getScriptProperties().getProperty("ADMIN_EMAILS") || "")
+    .split(",").map(s => s.trim().toLowerCase()).filter(Boolean).includes(email);
+}
+function requireAdmin_(email) {
+  if (!isAdmin_(email)) throw new Error("เฉพาะผู้ดูแลระบบเท่านั้นที่ดำเนินการนี้ได้");
+}
+function publicStaff_(s) {
+  return { email:s.email, name:s.name, gender:s.gender, department:s.department, position:s.position, photoUrl:s.photoUrl || "" };
+}
+function nameFor_(staff,email) {
+  const s = staff.find(x => String(x.email).toLowerCase() === String(email).toLowerCase());
+  return s ? s.name : email;
+}
+function parseEmails_(v) {
+  try { const x = JSON.parse(v || "[]"); return Array.isArray(x) ? x.map(e => String(e).toLowerCase()) : []; }
+  catch (_) { return []; }
+}
+function parseStringArray_(v) {
+  try { const x = JSON.parse(v || "[]"); return Array.isArray(x) ? x.map(String) : []; }
+  catch (_) { return []; }
+}
+function readObjects_(sheetName) {
+  const sh = getSpreadsheet_().getSheetByName(sheetName);
+  if (!sh) throw new Error("ไม่พบชีต " + sheetName + " กรุณารัน setupRoommateSheets()");
+  const values = sh.getDataRange().getValues();
+  if (values.length < 2) return [];
+  const headers = values[0].map(String);
+  return values.slice(1).filter(r => r.some(v => v !== "" && v !== null)).map(r =>
+    headers.reduce((o,h,i) => (o[h] = r[i] instanceof Date ? r[i].toISOString() : r[i], o), {})
+  );
+}
+function append_(sheetName,row) {
+  const sh = getSpreadsheet_().getSheetByName(sheetName);
+  if (!sh) throw new Error("ไม่พบชีต " + sheetName);
+  sh.appendRow(row);
+}
+function updateById_(sheetName,key,value,updates) {
+  const sh = getSpreadsheet_().getSheetByName(sheetName);
+  if (!sh) throw new Error("ไม่พบชีต " + sheetName);
+  const data = sh.getDataRange().getValues();
+  const headers = data[0].map(String);
+  const keyCol = headers.indexOf(key);
+  if (keyCol < 0) throw new Error("ไม่พบคอลัมน์ " + key);
+  for (let i=1;i<data.length;i++) {
+    if (String(data[i][keyCol]).toLowerCase() === String(value).toLowerCase()) {
+      Object.keys(updates).forEach(k => {
+        const c = headers.indexOf(k);
+        if (c >= 0) sh.getRange(i+1,c+1).setValue(updates[k]);
+      });
+      return;
+    }
+  }
+  throw new Error("ไม่พบข้อมูลที่ต้องการแก้ไข");
+}
+function audit_(actor,action,details) {
+  append_(SHEETS.AUDIT,[Utilities.getUuid(),actor,action,JSON.stringify(details),new Date()]);
+}
+function sendMail_(to,subject,htmlBody) {
+  if (!to) return;
+  MailApp.sendEmail({ to, subject, htmlBody, body:"กรุณาเข้าสู่ระบบ LLLdo KU Roommate เพื่อตรวจสอบรายละเอียด" });
+}
+function mailHtml_(title,body,color) {
+  return `<div style="font-family:Arial,sans-serif;background:#f7f6fb;padding:28px"><div style="max-width:560px;margin:auto;background:#fff;border-radius:16px;overflow:hidden"><div style="background:${color};padding:22px 26px;color:#fff"><div style="font-size:12px;letter-spacing:2px;opacity:.85">LLLDO · KU ROOMMATE</div><h2 style="margin:8px 0 0;font-size:22px">${title}</h2></div><div style="padding:26px;color:#343148;line-height:1.8">${body}<p style="margin-top:25px;color:#777;font-size:12px">ระบบจับคู่เพื่อนร่วมห้องพักสำหรับบุคลากร<br>สำนักพัฒนาการเรียนรู้ตลอดชีวิต มหาวิทยาลัยเกษตรศาสตร์</p></div></div></div>`;
+}
+function escapeHtml_(s) {
+  return String(s).replace(/[&<>"']/g,c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function safeEqual_(a,b) {
+  if (a.length !== b.length) return false;
+  let out = 0;
+  for (let i=0;i<a.length;i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
+}
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
