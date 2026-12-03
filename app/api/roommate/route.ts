@@ -34,6 +34,7 @@ type AppsScriptRosterEntry = {
   position?: string;
   claimed: boolean;
   isMe: boolean;
+  available: boolean;
 };
 
 type AppsScriptResponse = {
@@ -197,7 +198,7 @@ export async function POST(request: Request) {
     const requestedAction = String(body.action || "");
     const actions: Record<string, { action: string; fields?: Record<string, unknown> }> = {
       bootstrap: { action: "snapshot" },
-      request: { action: "requestPair", fields: { targetEmail: body.toEmail } },
+      request: { action: "requestPair", fields: { targetRosterId: body.rosterId } },
       accept: { action: "respondRequest", fields: { requestId: body.requestId, decision: "accept" } },
       selectSelf: { action: "selectSelf", fields: { rosterId: body.rosterId } },
       reject: { action: "respondRequest", fields: { requestId: body.requestId, decision: "reject" } },

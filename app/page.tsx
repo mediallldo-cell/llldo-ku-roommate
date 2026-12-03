@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ChangeEvent, type MouseEvent } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
@@ -9,7 +8,7 @@ import { playUiSound } from "@/lib/ui-sound";
 type Staff = { email: string; name: string; department?: string; position?: string; photo?: string; status?: string };
 type RequestItem = { id: string; fromEmail: string; fromName: string; toEmail: string; toName: string; status: string; createdAt?: string };
 type Pair = { id: string; member1Name: string; member1Email: string; member2Name: string; member2Email: string; status: string };
-type RosterEntry = { rosterId: string; name: string; department: string; position?: string; claimed: boolean; isMe: boolean };
+type RosterEntry = { rosterId: string; name: string; department: string; position?: string; claimed: boolean; isMe: boolean; available: boolean };
 type Data = {
   staff: Staff[];
   incoming: RequestItem[];
@@ -31,7 +30,7 @@ export default function Home() {
   const [selfDepartment, setSelfDepartment] = useState("");
   const [selectedRosterId, setSelectedRosterId] = useState("");
   const [partnerDepartment, setPartnerDepartment] = useState("");
-  const [selectedPartnerEmail, setSelectedPartnerEmail] = useState("");
+  const [selectedPartnerRosterId, setSelectedPartnerRosterId] = useState("");
   const email = session?.user?.email ?? "";
   const loading = busy || Boolean(email && loadedEmail !== email);
 
@@ -68,9 +67,9 @@ export default function Home() {
     }
   }
   async function confirmPairRequest() {
-    if (!selectedPartnerEmail) return;
-    if (await act("request", { toEmail: selectedPartnerEmail })) {
-      setSelectedPartnerEmail("");
+    if (!selectedPartnerRosterId) return;
+    if (await act("request", { rosterId: selectedPartnerRosterId })) {
+      setSelectedPartnerRosterId("");
       setPartnerDepartment("");
     }
   }
@@ -106,9 +105,10 @@ export default function Home() {
   const selfDepartments = [...new Set(availableRoster.map(person => person.department))].sort((a, b) => a.localeCompare(b, "th"));
   const selfOptions = availableRoster.filter(person => person.department === selfDepartment);
   const selectedSelf = data.roster.find(person => person.rosterId === selectedRosterId);
-  const partnerDepartments = [...new Set(data.staff.map(person => person.department || "ไม่ระบุฝ่าย"))].sort((a, b) => a.localeCompare(b, "th"));
-  const partnerOptions = data.staff.filter(person => (person.department || "ไม่ระบุฝ่าย") === partnerDepartment);
-  const selectedPartner = data.staff.find(person => person.email === selectedPartnerEmail);
+  const availablePartners = data.roster.filter(person => person.available && !person.isMe);
+  const partnerDepartments = [...new Set(availablePartners.map(person => person.department))].sort((a, b) => a.localeCompare(b, "th"));
+  const partnerOptions = availablePartners.filter(person => person.department === partnerDepartment);
+  const selectedPartner = availablePartners.find(person => person.rosterId === selectedPartnerRosterId);
   const departments = [...new Set(data.roster.map(person => person.department))].sort((a, b) => a.localeCompare(b, "th"));
   return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}>
     <header className="top"><div className="brand"><div className="logo">KU</div><div><h1>LLLdo KU Roommate</h1><div className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</div></div></div>
@@ -116,11 +116,11 @@ export default function Home() {
     </header>
     {message && <div className="notice">{message}</div>}
     {!data.registered && <section className="panel">
-      <h2>ขั้นตอนที่ 1: เลือกตนเองก่อน</h2>
+      <h2>ขั้นตอนที่ 1 — เลือกชื่อของคุณ</h2>
       {data.profileLinked
         ? <p className="notice">บัญชีนี้เชื่อมกับรายชื่อแล้วแต่ยังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ</p>
         : <>
-          <p className="sub">เลือกฝ่ายและชื่อของคุณ ระบบจะบันทึกอีเมล Google ที่เข้าสู่ระบบให้อัตโนมัติ</p>
+          <p className="sub">เลือกฝ่ายและชื่อของคุณเพื่อเชื่อมกับอีเมล Google ที่เข้าสู่ระบบ</p>
           <p>บัญชีที่ใช้: <b>{email}</b></p>
           {!data.roster.length && <p className="notice">ยังไม่มีรายชื่อ กรุณาให้ผู้ดูแลนำเข้ารายชื่อจากหน้า Admin</p>}
           <div className="grid">
@@ -152,40 +152,41 @@ export default function Home() {
     </section>}
 
     {data.registered && <>
-      <section className="panel"><div className="row"><div><h2>ขั้นตอนที่ 2: เลือกคนที่จะจับคู่ด้วย</h2><div className="sub">เลือกฝ่ายและชื่อ แล้วกดยืนยันเพื่อส่งคำขอ อีกฝ่ายต้องยืนยันก่อนจึงจะจับคู่สำเร็จ</div></div><button className="btn secondary" disabled={loading} onClick={refresh}>รีเฟรช</button></div>
+      <section className="panel"><div className="row"><div><h2>ขั้นตอนที่ 2 — เลือกเพื่อนร่วมห้อง</h2><div className="sub">เลือกฝ่ายและชื่อจากรายชื่อที่ยังว่าง ชื่อตนเองจะไม่แสดงในตัวเลือก เมื่อยืนยันแล้ว อีกฝ่ายต้องตอบรับก่อนจึงจะจับคู่สำเร็จ</div></div><button className="btn secondary" disabled={loading} onClick={refresh}>รีเฟรช</button></div>
         {loading && <p className="sub">กำลังดำเนินการ...</p>}
+        {!loading && !availablePartners.length && <div className="empty">ขณะนี้ไม่มีรายชื่ออื่นที่พร้อมให้เลือกจับคู่</div>}
         <div className="grid" style={{marginTop:16}}>
           <label>ฝ่าย
             <select className="field" value={partnerDepartment} onChange={event => {
               setPartnerDepartment(event.target.value);
-              setSelectedPartnerEmail("");
+              setSelectedPartnerRosterId("");
             }}>
               <option value="">เลือกฝ่าย</option>
               {partnerDepartments.map(department => <option key={department}>{department}</option>)}
             </select>
           </label>
-          <label>ชื่อคนที่ต้องการจับคู่
-            <select className="field" value={selectedPartnerEmail} disabled={!partnerDepartment} onChange={event => setSelectedPartnerEmail(event.target.value)}>
+          <label>ชื่อเพื่อนร่วมห้อง
+            <select className="field" value={selectedPartnerRosterId} disabled={!partnerDepartment} onChange={event => setSelectedPartnerRosterId(event.target.value)}>
               <option value="">เลือกชื่อ</option>
-              {partnerOptions.map(person => <option key={person.email} value={person.email}>{person.name}</option>)}
+              {partnerOptions.map(person => <option key={person.rosterId} value={person.rosterId}>{person.name}</option>)}
             </select>
           </label>
         </div>
         {selectedPartner && <article className="person" style={{marginTop:14}}>
-          <Image className="avatar" src={selectedPartner.photo || "/avatar.svg"} alt="" width={54} height={54} unoptimized />
-          <div><b>{selectedPartner.name}</b><p>{selectedPartner.position || "บุคลากร"} · {selectedPartner.department || "ไม่ระบุฝ่าย"}</p></div>
+          <div><b>{selectedPartner.name}</b><p>{selectedPartner.position || "บุคลากร"} · {selectedPartner.department}</p>
+            <p>{selectedPartner.claimed ? "ลงทะเบียนแล้ว" : "อีกฝ่ายจะเห็นคำขอเมื่อเข้าสู่ระบบ"}</p></div>
         </article>}
         <div className="row" style={{justifyContent:"flex-start",marginTop:14}}>
-          <button className="btn" disabled={busy || !selectedPartner} onClick={() => void confirmPairRequest()}>ยืนยันการเลือก</button>
+          <button className="btn" disabled={busy || !selectedPartner} onClick={() => void confirmPairRequest()}>ยืนยันและส่งคำขอ</button>
           <button className="btn danger" disabled={busy} onClick={() => {
-            setSelectedPartnerEmail("");
+            setSelectedPartnerRosterId("");
             setPartnerDepartment("");
           }}>ยกเลิก</button>
         </div>
       </section>
       <section className="grid">
         <div className="panel"><h2>คำขอที่ได้รับ</h2>{data.incoming.length ? data.incoming.map(r=><div key={r.id} className="person" style={{marginTop:10}}><div style={{flex:1}}><b>{r.fromName}</b><p>{r.fromEmail}</p><span className="status">รอการตอบรับ</span></div><div className="row"><button className="btn" disabled={busy} onClick={()=>void act("accept",{requestId:r.id})}>ยืนยันจับคู่</button><button className="btn danger" disabled={busy} onClick={()=>void act("reject",{requestId:r.id})}>ยกเลิกคำขอ</button></div></div>) : <div className="empty">ยังไม่มีคำขอ</div>}</div>
-        <div className="panel"><h2>คำขอที่ส่งไป</h2>{data.outgoing.length ? data.outgoing.map(r=><div key={r.id} className="person" style={{marginTop:10}}><div><b>{r.toName}</b><p>{r.toEmail}</p><span className="status">รอการตอบรับ</span></div><button className="btn danger" disabled={busy} onClick={()=>act("cancel",{requestId:r.id})}>ยกเลิก</button></div>) : <div className="empty">ยังไม่มีคำขอที่รออยู่</div>}</div>
+        <div className="panel"><h2>คำขอที่ส่งไป</h2>{data.outgoing.length ? data.outgoing.map(r=><div key={r.id} className="person" style={{marginTop:10}}><div><b>{r.toName}</b><p>{r.toEmail || "อีกฝ่ายจะเห็นคำขอเมื่อเข้าสู่ระบบ"}</p><span className="status">รอการตอบรับ</span></div><button className="btn danger" disabled={busy} onClick={()=>void act("cancel",{requestId:r.id})}>ยกเลิก</button></div>) : <div className="empty">ยังไม่มีคำขอที่รออยู่</div>}</div>
       </section>
       <section className="panel"><h2>คู่พักที่ยืนยันแล้ว</h2>{data.pairs.length ? <div className="grid">{data.pairs.map(p=><div className="person" key={p.id}><div><b>{p.member1Name} + {p.member2Name}</b><p>{p.member1Email} / {p.member2Email}</p><span className="status">จับคู่สำเร็จ</span></div></div>)}</div> : <div className="empty">ยังไม่มีคู่พักที่ยืนยันแล้ว</div>}</section>
     </>}

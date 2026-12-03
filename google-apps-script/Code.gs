@@ -6,7 +6,7 @@
 const SHEETS = { STAFF: "Staff", REQUESTS: "Requests", PAIRS: "Pairs", AUDIT: "AuditLog" };
 const HEADERS = {
   Staff: ["email","name","gender","department","position","photoUrl","active","createdAt","updatedAt","rosterId","sourceId"],
-  Requests: ["id","requesterEmail","targetEmail","status","createdAt","updatedAt"],
+  Requests: ["id","requesterEmail","targetEmail","status","createdAt","updatedAt","targetRosterId"],
   Pairs: ["id","memberEmails","memberNames","status","createdAt"],
   AuditLog: ["id","actorEmail","action","details","createdAt"]
 };
@@ -14,7 +14,7 @@ const HEADERS = {
 function doGet() {
   try {
     const ss = getSpreadsheet_();
-    return json_({ ok: true, service: "LLLdo KU Roommate API", version: "1.2.0", spreadsheet: ss.getName() });
+    return json_({ ok: true, service: "LLLdo KU Roommate API", version: "1.3.0", spreadsheet: ss.getName() });
   } catch (err) {
     return json_({ ok: false, error: err.message || String(err) });
   }
@@ -63,7 +63,7 @@ function doPost(e) {
     } else if (["requestPair","respondRequest","cancelRequest"].includes(action)) {
       lock.waitLock(20000);
       try {
-        if (action === "requestPair") result = requestPair_(actor, String(body.targetEmail || "").trim().toLowerCase());
+        if (action === "requestPair") result = requestPair_(actor, String(body.targetRosterId || ""));
         if (action === "respondRequest") result = respondRequest_(actor, String(body.requestId || ""), String(body.decision || ""));
         if (action === "cancelRequest") result = cancelRequest_(actor, String(body.requestId || ""));
       } finally {
@@ -123,13 +123,30 @@ function ensureSheets_() {
 function snapshot_(actor) {
   const allStaff = readObjects_(SHEETS.STAFF);
   const me = allStaff.find(s => String(s.email || "").trim().toLowerCase() === actor);
+  const requests = readObjects_(SHEETS.REQUESTS);
+  const pairs = readObjects_(SHEETS.PAIRS).filter(p => p.status === "active");
+  const busyEmails = new Set();
+  const busyRosterIds = new Set();
+  pairs.forEach(p => parseEmails_(p.memberEmails).forEach(email => busyEmails.add(email)));
+  requests.filter(r => r.status === "pending").forEach(r => {
+    if (r.requesterEmail) busyEmails.add(String(r.requesterEmail).toLowerCase());
+    if (r.targetEmail) busyEmails.add(String(r.targetEmail).toLowerCase());
+    if (r.targetRosterId) busyRosterIds.add(String(r.targetRosterId));
+  });
+  allStaff.forEach(s => {
+    if (busyEmails.has(String(s.email || "").trim().toLowerCase()) && s.rosterId) {
+      busyRosterIds.add(String(s.rosterId));
+    }
+  });
   const roster = allStaff.filter(s => s.sourceId && s.name && s.department).map(s => ({
     rosterId: s.rosterId || "",
     name: s.name,
     department: s.department,
     position: s.position || "",
     claimed: Boolean(String(s.email || "").trim()),
-    isMe: String(s.email || "").trim().toLowerCase() === actor
+    isMe: String(s.email || "").trim().toLowerCase() === actor,
+    available: !busyRosterIds.has(String(s.rosterId || "")) &&
+      (!String(s.email || "").trim() || (isStaffActive_(s) && !busyEmails.has(String(s.email).toLowerCase())))
   }));
   if (!me || !isStaffActive_(me)) {
     return {
@@ -145,17 +162,18 @@ function snapshot_(actor) {
     };
   }
   const staff = allStaff.filter(isStaffActive_);
-  const requests = readObjects_(SHEETS.REQUESTS);
-  const pairs = readObjects_(SHEETS.PAIRS).filter(p => p.status === "active");
-  const busy = new Set();
-  pairs.forEach(p => parseEmails_(p.memberEmails).forEach(email => busy.add(email)));
-  requests.filter(r => r.status === "pending").forEach(r => {
-    busy.add(String(r.requesterEmail).toLowerCase());
-    busy.add(String(r.targetEmail).toLowerCase());
-  });
   const availableStaff = staff.filter(s =>
-    String(s.email).toLowerCase() !== actor && !busy.has(String(s.email).toLowerCase()));
-  const decorate = r => ({ ...r, requesterName: nameFor_(staff, r.requesterEmail), targetName: nameFor_(staff, r.targetEmail) });
+    String(s.email).toLowerCase() !== actor &&
+    !busyEmails.has(String(s.email).toLowerCase()) &&
+    !busyRosterIds.has(String(s.rosterId || "")));
+  const decorate = r => {
+    const rosterTarget = allStaff.find(s => String(s.rosterId || "") === String(r.targetRosterId || ""));
+    return {
+      ...r,
+      requesterName: nameFor_(allStaff, r.requesterEmail),
+      targetName: rosterTarget ? rosterTarget.name : nameFor_(allStaff, r.targetEmail)
+    };
+  };
   const pairRow = pairs.find(p => parseEmails_(p.memberEmails).includes(actor));
   const pair = pairRow ? {
     id: pairRow.id,
@@ -170,7 +188,9 @@ function snapshot_(actor) {
     roster,
     staff: availableStaff.map(publicStaff_),
     sent: requests.filter(r => r.status === "pending" && String(r.requesterEmail).toLowerCase() === actor).map(decorate),
-    received: requests.filter(r => r.status === "pending" && String(r.targetEmail).toLowerCase() === actor).map(decorate),
+    received: requests.filter(r => r.status === "pending" &&
+      (String(r.targetEmail || "").toLowerCase() === actor ||
+        (me.rosterId && String(r.targetRosterId || "") === String(me.rosterId)))).map(decorate),
     pair
   };
 }
@@ -213,14 +233,15 @@ function adminDashboard_() {
     })),
     requests: requests.map(r => {
       const requester = staffByEmail.get(String(r.requesterEmail).trim().toLowerCase());
-      const target = staffByEmail.get(String(r.targetEmail).trim().toLowerCase());
+      const target = (r.targetEmail && staffByEmail.get(String(r.targetEmail).trim().toLowerCase())) ||
+        staff.find(s => String(s.rosterId || "") === String(r.targetRosterId || ""));
       return {
         id: r.id,
         requesterEmail: r.requesterEmail,
         requesterName: requester ? requester.name : r.requesterEmail,
         requesterDepartment: requester ? requester.department : "",
-        targetEmail: r.targetEmail,
-        targetName: target ? target.name : r.targetEmail,
+        targetEmail: r.targetEmail || "",
+        targetName: target ? target.name : r.targetEmail || "รอผู้รับลงทะเบียน",
         targetDepartment: target ? target.department : "",
         status: r.status,
         createdAt: r.createdAt
@@ -329,20 +350,33 @@ function setStaffStatus_(actor, email, active) {
   return { message: active ? "เปิดใช้งานบุคลากรแล้ว" : "ปิดใช้งานบุคลากรแล้ว" };
 }
 
-function requestPair_(actor, target) {
-  if (!target || target === actor) throw new Error("ไม่สามารถส่งคำขอให้บัญชีตัวเองได้");
-  const staff = readObjects_(SHEETS.STAFF).filter(isStaffActive_);
-  const me = staff.find(s => String(s.email).toLowerCase() === actor);
-  const other = staff.find(s => String(s.email).toLowerCase() === target);
-  if (!me || !other) throw new Error("ไม่พบข้อมูลบุคลากร");
-  if (isBusy_(actor) || isBusy_(target)) throw new Error("คุณหรือบุคลากรที่เลือกมีคำขอค้างอยู่หรือจับคู่แล้ว");
+function requestPair_(actor, targetRosterId) {
+  if (!targetRosterId) throw new Error("กรุณาเลือกชื่อคนที่ต้องการจับคู่");
+  const allStaff = readObjects_(SHEETS.STAFF);
+  const me = allStaff.find(s => String(s.email || "").toLowerCase() === actor && isStaffActive_(s));
+  const other = allStaff.find(s => String(s.rosterId || "") === targetRosterId && s.sourceId);
+  if (!me || !other || String(me.rosterId || "") === targetRosterId ||
+    String(other.email || "").trim().toLowerCase() === actor) {
+    throw new Error("ไม่พบรายชื่อที่เลือก หรือไม่สามารถเลือกชื่อตัวเองได้");
+  }
+  const targetEmail = String(other.email || "").trim().toLowerCase();
+  if (targetEmail && !isStaffActive_(other)) throw new Error("บัญชีที่เลือกยังไม่พร้อมใช้งาน");
+  if (isBusy_(actor) || (targetEmail && isBusy_(targetEmail)) || isRosterBusy_(targetRosterId)) {
+    throw new Error("คุณหรือบุคลากรที่เลือกมีคำขอค้างอยู่หรือจับคู่แล้ว");
+  }
   const id = Utilities.getUuid();
   const now = new Date();
-  append_(SHEETS.REQUESTS, [id, actor, target, "pending", now, now]);
-  audit_(actor, "REQUEST_PAIR", { requestId:id, targetEmail:target });
-  sendMail_(other.email, "มีคำขอจับคู่เพื่อนร่วมห้อง", mailHtml_("มีคำขอจับคู่ใหม่",
-    `<p>${escapeHtml_(me.name)} ส่งคำขอจับคู่เพื่อนร่วมห้องกับคุณ</p><p>กรุณาเข้าสู่ระบบ LLLdo KU Roommate เพื่อยืนยันหรือปฏิเสธคำขอ</p>`, "#6658b8"));
-  return { message: "ส่งคำขอจับคู่แล้ว" };
+  append_(SHEETS.REQUESTS, [id, actor, targetEmail, "pending", now, now, targetRosterId]);
+  audit_(actor, "REQUEST_PAIR", { requestId:id, targetEmail, targetRosterId });
+  if (targetEmail) {
+    sendMail_(targetEmail, "มีคำขอจับคู่เพื่อนร่วมห้อง", mailHtml_("มีคำขอจับคู่ใหม่",
+      `<p>${escapeHtml_(me.name)} ส่งคำขอจับคู่เพื่อนร่วมห้องกับคุณ</p><p>กรุณาเข้าสู่ระบบ LLLdo KU Roommate เพื่อยืนยันหรือยกเลิกคำขอ</p>`, "#6658b8"));
+  }
+  return {
+    message: targetEmail
+      ? "ส่งคำขอแล้ว รออีกฝ่ายยืนยัน"
+      : "ส่งคำขอแล้ว อีกฝ่ายจะเห็นคำขอเมื่อเข้าสู่ระบบ"
+  };
 }
 
 function respondRequest_(actor, requestId, decision) {
@@ -350,7 +384,12 @@ function respondRequest_(actor, requestId, decision) {
   const rows = readObjects_(SHEETS.REQUESTS);
   const row = rows.find(r => String(r.id) === requestId);
   if (!row) throw new Error("ไม่พบคำขอนี้");
-  if (String(row.targetEmail).toLowerCase() !== actor) throw new Error("คุณไม่มีสิทธิ์ตอบคำขอนี้");
+  const staff = readObjects_(SHEETS.STAFF);
+  const target = staff.find(s => String(s.email || "").toLowerCase() === actor && isStaffActive_(s));
+  if (!target || (String(row.targetEmail || "").toLowerCase() !== actor &&
+    String(row.targetRosterId || "") !== String(target.rosterId || ""))) {
+    throw new Error("คุณไม่มีสิทธิ์ตอบคำขอนี้");
+  }
   if (row.status !== "pending") throw new Error("คำขอนี้ได้รับการดำเนินการไปแล้ว");
 
   const requesterEmail = String(row.requesterEmail).toLowerCase();
@@ -359,11 +398,10 @@ function respondRequest_(actor, requestId, decision) {
   }
 
   const now = new Date();
-  const staff = readObjects_(SHEETS.STAFF);
   const requester = staff.find(s => String(s.email).toLowerCase() === requesterEmail);
-  const target = staff.find(s => String(s.email).toLowerCase() === actor);
   updateById_(SHEETS.REQUESTS, "id", requestId, {
     status: decision === "accept" ? "accepted" : "rejected",
+    targetEmail: actor,
     updatedAt: now
   });
 
@@ -447,8 +485,15 @@ function addStaff_(form, photoBase64, mimeType, actor) {
 function isBusy_(email) {
   const normalized = String(email).toLowerCase();
   if (isInPair_(normalized)) return true;
-  return readObjects_(SHEETS.REQUESTS).some(r => r.status === "pending" &&
-    [r.requesterEmail,r.targetEmail].some(v => String(v).toLowerCase() === normalized));
+  const person = readObjects_(SHEETS.STAFF).find(s => String(s.email || "").trim().toLowerCase() === normalized);
+  return readObjects_(SHEETS.REQUESTS).some(r => r.status === "pending" && (
+    [r.requesterEmail,r.targetEmail].some(v => String(v || "").toLowerCase() === normalized) ||
+    (person && person.rosterId && String(r.targetRosterId || "") === String(person.rosterId))
+  ));
+}
+function isRosterBusy_(rosterId) {
+  return readObjects_(SHEETS.REQUESTS).some(r =>
+    r.status === "pending" && String(r.targetRosterId || "") === String(rosterId));
 }
 function isInPair_(email) {
   return readObjects_(SHEETS.PAIRS).some(p => p.status === "active" && parseEmails_(p.memberEmails).includes(String(email).toLowerCase()));
