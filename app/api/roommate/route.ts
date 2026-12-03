@@ -28,6 +28,15 @@ type AppsScriptRequest = {
   createdAt?: string;
 };
 
+type AppsScriptRosterEntry = {
+  rosterId: string;
+  name: string;
+  department: string;
+  position?: string;
+  claimed: boolean;
+  isMe: boolean;
+};
+
 type AppsScriptResponse = {
   ok?: boolean;
   error?: string;
@@ -36,6 +45,10 @@ type AppsScriptResponse = {
   received?: AppsScriptRequest[];
   sent?: AppsScriptRequest[];
   pair?: { id: string; memberEmails?: string[]; memberNames?: string[] } | null;
+  me?: AppsScriptStaff | null;
+  roster?: AppsScriptRosterEntry[];
+  profileLinked?: boolean;
+  registered?: boolean;
   stats?: { totalStaff: number; inactiveStaff: number; pendingRequests: number; activePairs: number };
   requests?: Array<Record<string, unknown>>;
   confirmedPairs?: Array<Record<string, unknown>>;
@@ -151,13 +164,24 @@ function mapSnapshot(data: AppsScriptResponse) {
       }]
     : [];
 
-  return { staff, incoming, outgoing, pairs: pair, isAdmin: Boolean(data.isAdmin) };
+  const roster = Array.isArray(data.roster) ? data.roster : [];
+  return {
+    staff,
+    incoming,
+    outgoing,
+    pairs: pair,
+    roster,
+    profile: data.me || null,
+    profileLinked: Boolean(data.profileLinked),
+    registered: Boolean(data.registered),
+    isAdmin: Boolean(data.isAdmin)
+  };
 }
 
 export async function POST(request: Request) {
   const session = await auth();
   const actorEmail = session?.user?.email?.trim().toLowerCase();
-  if (!actorEmail) {
+  if (!session || !actorEmail) {
     return NextResponse.json({ error: "กรุณาเข้าสู่ระบบก่อนใช้งาน" }, { status: 401 });
   }
 
@@ -177,6 +201,14 @@ export async function POST(request: Request) {
       bootstrap: { action: "snapshot" },
       request: { action: "requestPair", fields: { targetEmail: body.toEmail } },
       accept: { action: "respondRequest", fields: { requestId: body.requestId, decision: "accept" } },
+      claimRosterEntry: {
+        action: "claimRosterEntry",
+        fields: {
+          rosterId: body.rosterId,
+          gender: body.gender,
+          accountName: session.user?.name || ""
+        }
+      },
       reject: { action: "respondRequest", fields: { requestId: body.requestId, decision: "reject" } },
       cancel: { action: "cancelRequest", fields: { requestId: body.requestId } },
       adminAddStaff: { action: "addStaff", fields: { staff: body.staff, photoBase64: body.photoBase64, mimeType: body.mimeType } },

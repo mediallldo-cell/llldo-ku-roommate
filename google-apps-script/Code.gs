@@ -34,6 +34,18 @@ function doPost(e) {
     let result;
     if (action === "snapshot") {
       result = snapshot_(actor);
+    } else if (action === "claimRosterEntry") {
+      lock.waitLock(20000);
+      try {
+        result = claimRosterEntry_(
+          actor,
+          String(body.rosterId || ""),
+          String(body.gender || ""),
+          String(body.accountName || "")
+        );
+      } finally {
+        lock.releaseLock();
+      }
     } else if (action === "adminDashboard") {
       requireAdmin_(actor);
       result = adminDashboard_();
@@ -114,9 +126,30 @@ function ensureSheets_() {
 }
 
 function snapshot_(actor) {
-  const staff = readObjects_(SHEETS.STAFF).filter(isStaffActive_);
-  const me = staff.find(s => String(s.email).toLowerCase() === actor);
-  if (!me) throw new Error("ไม่พบข้อมูลบัญชีนี้ในทะเบียนบุคลากร กรุณาติดต่อผู้ดูแลระบบ");
+  const allStaff = readObjects_(SHEETS.STAFF);
+  const me = allStaff.find(s => String(s.email || "").trim().toLowerCase() === actor);
+  const roster = allStaff.filter(s => s.sourceId && s.name && s.department).map(s => ({
+    rosterId: s.rosterId || "",
+    name: s.name,
+    department: s.department,
+    position: s.position || "",
+    claimed: Boolean(String(s.email || "").trim()),
+    isMe: String(s.email || "").trim().toLowerCase() === actor
+  }));
+  if (!me || !isStaffActive_(me)) {
+    return {
+      me: me ? publicStaff_(me) : null,
+      profileLinked: Boolean(me),
+      registered: false,
+      isAdmin: isAdmin_(actor),
+      roster,
+      staff: [],
+      sent: [],
+      received: [],
+      pair: null
+    };
+  }
+  const staff = allStaff.filter(isStaffActive_);
   const requests = readObjects_(SHEETS.REQUESTS);
   const pairs = readObjects_(SHEETS.PAIRS).filter(p => p.status === "active");
   const busy = new Set();
@@ -136,12 +169,50 @@ function snapshot_(actor) {
   } : null;
   return {
     me: publicStaff_(me),
+    profileLinked: true,
+    registered: true,
     isAdmin: isAdmin_(actor),
+    roster,
     staff: sameGender.map(publicStaff_),
     sent: requests.filter(r => r.status === "pending" && String(r.requesterEmail).toLowerCase() === actor).map(decorate),
     received: requests.filter(r => r.status === "pending" && String(r.targetEmail).toLowerCase() === actor).map(decorate),
     pair
   };
+}
+
+function claimRosterEntry_(actor, rosterId, gender, accountName) {
+  if (!rosterId) throw new Error("กรุณาเลือกชื่อตัวเองจากรายชื่อ");
+  if (!["ชาย","หญิง","ไม่ระบุ"].includes(gender)) throw new Error("กรุณาเลือกกลุ่มเพศ");
+  const staff = readObjects_(SHEETS.STAFF);
+  const existingAccount = staff.find(s => String(s.email || "").trim().toLowerCase() === actor);
+  const target = staff.find(s => String(s.rosterId || "") === rosterId);
+  if (!target || !target.sourceId) throw new Error("ไม่พบรายชื่อที่เลือก กรุณารีเฟรชหน้า");
+  if (existingAccount) {
+    if (String(existingAccount.rosterId || "") === rosterId && isStaffActive_(existingAccount)) {
+      return { message: "บัญชีนี้ลงทะเบียนไว้แล้ว" };
+    }
+    throw new Error("บัญชีนี้เชื่อมกับรายชื่อแล้ว หากข้อมูลไม่ถูกต้องกรุณาติดต่อผู้ดูแลระบบ");
+  }
+  if (String(target.email || "").trim()) throw new Error("รายชื่อนี้มีบัญชีลงทะเบียนแล้ว กรุณาเลือกชื่อตัวเองให้ถูกต้อง");
+  if (!normalizePersonName_(target.name) || normalizePersonName_(target.name) !== normalizePersonName_(accountName)) {
+    throw new Error("ชื่อบัญชี Google ไม่ตรงกับรายชื่อ กรุณาติดต่อผู้ดูแลระบบเพื่อเชื่อมบัญชี");
+  }
+  updateById_(SHEETS.STAFF, "rosterId", rosterId, {
+    email: actor,
+    gender,
+    active: true,
+    updatedAt: new Date()
+  });
+  audit_(actor, "CLAIM_ROSTER_ENTRY", { rosterId });
+  return { message: "บันทึกชื่อและบัญชี Google ของคุณแล้ว" };
+}
+
+function normalizePersonName_(value) {
+  return String(value || "")
+    .trim()
+    .replace(/^(?:(?:รองศาสตราจารย์|ผู้ช่วยศาสตราจารย์|ศาสตราจารย์|ผศ|รศ|ศ|ดร|นาย|นางสาว|นาง|น\.ส)\.?\s*)+/i, "")
+    .replace(/[\s.·,()]/g, "")
+    .toLowerCase();
 }
 
 function adminDashboard_() {
@@ -205,10 +276,12 @@ function importSeminarRoster_(roster, actor) {
   }
   const existing = readObjects_(SHEETS.STAFF);
   const sourceIds = new Set(existing.map(s => String(s.sourceId || "")));
-  const existingNames = new Set(existing.map(s =>
-    String(s.name || "").trim().toLowerCase() + "|" + String(s.department || "").trim().toLowerCase()
-  ));
+  const existingNames = new Map(existing.map(s => [
+    String(s.name || "").trim().toLowerCase() + "|" + String(s.department || "").trim().toLowerCase(),
+    s
+  ]));
   let imported = 0;
+  let linked = 0;
   let skipped = 0;
   roster.forEach(item => {
     const sourceId = String(item.sourceId || "").trim();
@@ -220,8 +293,20 @@ function importSeminarRoster_(roster, actor) {
       return;
     }
     const nameKey = name.toLowerCase() + "|" + department.toLowerCase();
-    if (sourceIds.has(sourceId) || existingNames.has(nameKey)) {
+    if (sourceIds.has(sourceId)) {
       skipped++;
+      return;
+    }
+    const matchingStaff = existingNames.get(nameKey);
+    if (matchingStaff) {
+      if (!matchingStaff.sourceId) {
+        updateById_(SHEETS.STAFF, "rosterId", String(matchingStaff.rosterId), { sourceId });
+        matchingStaff.sourceId = sourceId;
+        sourceIds.add(sourceId);
+        linked++;
+      } else {
+        skipped++;
+      }
       return;
     }
     const values = {
@@ -239,13 +324,14 @@ function importSeminarRoster_(roster, actor) {
     };
     append_(SHEETS.STAFF, HEADERS.Staff.map(h => values[h] ?? ""));
     sourceIds.add(sourceId);
-    existingNames.add(nameKey);
+    existingNames.set(nameKey, values);
     imported++;
   });
-  if (imported) audit_(actor, "IMPORT_SEMINAR_ROSTER", { imported, skipped });
+  if (imported || linked) audit_(actor, "IMPORT_SEMINAR_ROSTER", { imported, linked, skipped });
   return {
-    message: `นำเข้ารายชื่อใหม่ ${imported} รายการ; ข้ามรายการซ้ำหรือข้อมูลไม่ครบ ${skipped} รายการ`,
+    message: `นำเข้าใหม่ ${imported} รายชื่อ; เชื่อมกับข้อมูลเดิม ${linked} รายชื่อ; ข้ามรายการ ${skipped} รายการ`,
     imported,
+    linked,
     skipped
   };
 }
