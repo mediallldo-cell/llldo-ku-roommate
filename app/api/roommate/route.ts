@@ -206,6 +206,7 @@ export async function POST(request: Request) {
       adminAddStaff: { action: "addStaff", fields: { staff: body.staff, photoBase64: body.photoBase64, mimeType: body.mimeType } },
       adminDashboard: { action: "adminDashboard" },
       adminSetStaffStatus: { action: "setStaffStatus", fields: { email: body.email, active: body.active } },
+      adminDeleteStaff: { action: "deleteStaff", fields: { rosterId: body.rosterId } },
       adminImportSeminarRoster: { action: "importSeminarRoster" }
     };
     const mapped = actions[requestedAction];

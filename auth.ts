@@ -6,10 +6,20 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   session: { strategy: "jwt" },
   callbacks: {
     async signIn({ profile }) {
-      const email = profile?.email;
+      const email = profile?.email?.trim().toLowerCase();
       if (!email) return false;
+
+      const allowedEmails = process.env.ALLOWED_EMAILS;
+      if (allowedEmails !== undefined) {
+        return allowedEmails
+          .split(",")
+          .map((value) => value.trim().toLowerCase())
+          .filter(Boolean)
+          .includes(email);
+      }
+
       const domain = process.env.ALLOWED_EMAIL_DOMAIN?.trim().toLowerCase();
-      return !domain || email.toLowerCase().endsWith("@" + domain);
+      return !domain || email.endsWith("@" + domain);
     },
     async session({ session, token }) {
       if (session.user && token.sub) {

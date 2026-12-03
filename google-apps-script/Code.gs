@@ -52,6 +52,14 @@ function doPost(e) {
       } finally {
         lock.releaseLock();
       }
+    } else if (action === "deleteStaff") {
+      requireAdmin_(actor);
+      lock.waitLock(20000);
+      try {
+        result = deleteStaff_(actor, String(body.rosterId || ""));
+      } finally {
+        lock.releaseLock();
+      }
     } else if (action === "importSeminarRoster") {
       requireAdmin_(actor);
       lock.waitLock(20000);
@@ -350,6 +358,30 @@ function setStaffStatus_(actor, email, active) {
   return { message: active ? "เปิดใช้งานบุคลากรแล้ว" : "ปิดใช้งานบุคลากรแล้ว" };
 }
 
+function deleteStaff_(actor, rosterId) {
+  if (!rosterId) throw new Error("ไม่พบรหัสรายชื่อที่ต้องการลบ");
+  const target = readObjects_(SHEETS.STAFF).find(s => String(s.rosterId || "") === rosterId);
+  if (!target) throw new Error("ไม่พบรายชื่อที่ต้องการลบ");
+
+  const email = String(target.email || "").trim().toLowerCase();
+  const deletedRequests = deleteRowsWhere_(SHEETS.REQUESTS, request =>
+    String(request.targetRosterId || "") === rosterId ||
+    (email && [request.requesterEmail, request.targetEmail]
+      .some(value => String(value || "").trim().toLowerCase() === email))
+  );
+  const deletedPairs = email
+    ? deleteRowsWhere_(SHEETS.PAIRS, pair => parseEmails_(pair.memberEmails).includes(email))
+    : 0;
+  const deletedStaff = deleteRowsWhere_(SHEETS.STAFF, staff =>
+    String(staff.rosterId || "") === rosterId);
+  if (!deletedStaff) throw new Error("ลบรายชื่อไม่สำเร็จ");
+
+  audit_(actor, "DELETE_STAFF", { rosterId, deletedRequests, deletedPairs });
+  return {
+    message: `ลบ ${target.name} แล้ว พร้อมลบคำขอ ${deletedRequests} รายการและคู่พักที่เกี่ยวข้อง ${deletedPairs} คู่`
+  };
+}
+
 function requestPair_(actor, targetRosterId) {
   if (!targetRosterId) throw new Error("กรุณาเลือกชื่อคนที่ต้องการจับคู่");
   const allStaff = readObjects_(SHEETS.STAFF);
@@ -559,6 +591,21 @@ function updateById_(sheetName,key,value,updates) {
     }
   }
   throw new Error("ไม่พบข้อมูลที่ต้องการแก้ไข");
+}
+function deleteRowsWhere_(sheetName,predicate) {
+  const sh = getSpreadsheet_().getSheetByName(sheetName);
+  if (!sh) throw new Error("ไม่พบชีต " + sheetName);
+  const data = sh.getDataRange().getValues();
+  if (data.length < 2) return 0;
+  const headers = data[0].map(String);
+  const rowNumbers = [];
+  for (let i=1;i<data.length;i++) {
+    const row = headers.reduce((result,header,index) =>
+      (result[header] = data[i][index], result), {});
+    if (predicate(row)) rowNumbers.push(i + 1);
+  }
+  rowNumbers.reverse().forEach(rowNumber => sh.deleteRow(rowNumber));
+  return rowNumbers.length;
 }
 function audit_(actor,action,details) {
   append_(SHEETS.AUDIT,[Utilities.getUuid(),actor,action,JSON.stringify(details),new Date()]);

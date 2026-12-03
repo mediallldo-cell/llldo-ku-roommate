@@ -77,6 +77,9 @@ export default function AdminPage() {
   const [position, setPosition] = useState("");
   const [editingRosterId, setEditingRosterId] = useState("");
   const [importing, setImporting] = useState(false);
+  const [previewRequesterId, setPreviewRequesterId] = useState("");
+  const [previewPartnerId, setPreviewPartnerId] = useState("");
+  const [showPairPreview, setShowPairPreview] = useState(false);
 
   function handleButtonSound(event: MouseEvent<HTMLElement>) {
     if (event.target instanceof Element && event.target.closest("button, a.btn")) playUiSound();
@@ -236,6 +239,33 @@ export default function AdminPage() {
     }
   }
 
+  async function deleteStaff(staff: AdminStaff) {
+    if (!window.confirm(`ยืนยันลบ ${staff.name} หรือไม่? ระบบจะลบคำขอและคู่พักที่เกี่ยวข้องด้วย และไม่สามารถกู้คืนได้`)) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await requestApi<ApiResult>("adminDeleteStaff", { rosterId: staff.rosterId });
+      setMessage(result.message || "ลบรายชื่อและข้อมูลที่เกี่ยวข้องแล้ว");
+      if (editingRosterId === staff.rosterId) resetForm();
+      if (previewRequesterId === staff.rosterId || previewPartnerId === staff.rosterId) {
+        setPreviewRequesterId("");
+        setPreviewPartnerId("");
+        setShowPairPreview(false);
+      }
+      await loadDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "ลบรายชื่อไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function clearPairPreview() {
+    setPreviewRequesterId("");
+    setPreviewPartnerId("");
+    setShowPairPreview(false);
+  }
+
   if (status === "loading" || (status === "authenticated" && loading)) {
     return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><div className="panel">กำลังโหลดแดชบอร์ด...</div></main>;
   }
@@ -259,6 +289,8 @@ export default function AdminPage() {
   );
   const staffGroups = [...new Set(filteredStaff.map((staff) => staff.department || "ไม่ระบุฝ่าย"))]
     .sort((a, b) => a.localeCompare(b, "th"));
+  const previewRequester = dashboard.staff.find((staff) => staff.rosterId === previewRequesterId);
+  const previewPartner = dashboard.staff.find((staff) => staff.rosterId === previewPartnerId);
 
   return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}>
     <header className="top">
@@ -278,6 +310,49 @@ export default function AdminPage() {
       <article className="panel"><div className="sub">รายชื่อที่ยังไม่เชื่อมบัญชี</div><h2>{dashboard.stats.incompleteStaff}</h2></article>
       <article className="panel"><div className="sub">คำขอที่รอการตอบรับ</div><h2>{dashboard.stats.pendingRequests}</h2></article>
       <article className="panel"><div className="sub">คู่พักที่ยืนยันแล้ว</div><h2>{dashboard.stats.activePairs}</h2></article>
+    </section>
+
+    <section className="panel no-print">
+      <div>
+        <h2>ทดลองเลือกคู่</h2>
+        <p className="sub">เลือกชื่อใดก็ได้เพื่อดูตัวอย่างหน้าจอ การทดลองนี้ไม่บันทึกข้อมูลและไม่ส่งอีเมล</p>
+      </div>
+      <div className="grid" style={{ marginTop: 16 }}>
+        <label>ขั้นตอนที่ 1 · ผู้เริ่มรายการ
+          <select className="field" value={previewRequesterId} onChange={(event) => {
+            setPreviewRequesterId(event.target.value);
+            if (event.target.value === previewPartnerId) setPreviewPartnerId("");
+            setShowPairPreview(false);
+          }}>
+            <option value="">เลือกชื่อ</option>
+            {dashboard.staff.map((staff) => <option key={staff.rosterId} value={staff.rosterId}>
+              {staff.name} — {staff.department || "ไม่ระบุฝ่าย"}{staff.active ? "" : " (ยังไม่พร้อมใช้งาน)"}
+            </option>)}
+          </select>
+        </label>
+        <label>ขั้นตอนที่ 2 · ผู้ที่ต้องการจับคู่ด้วย
+          <select className="field" value={previewPartnerId} disabled={!previewRequesterId} onChange={(event) => {
+            setPreviewPartnerId(event.target.value);
+            setShowPairPreview(false);
+          }}>
+            <option value="">เลือกชื่อ</option>
+            {dashboard.staff.filter((staff) => staff.rosterId !== previewRequesterId).map((staff) => <option key={staff.rosterId} value={staff.rosterId}>
+              {staff.name} — {staff.department || "ไม่ระบุฝ่าย"}{staff.active ? "" : " (ยังไม่พร้อมใช้งาน)"}
+            </option>)}
+          </select>
+        </label>
+      </div>
+      <div className="row" style={{ justifyContent: "flex-start", marginTop: 14 }}>
+        <button className="btn" disabled={!previewRequester || !previewPartner} onClick={() => setShowPairPreview(true)}>ยืนยันดูตัวอย่าง</button>
+        <button className="btn danger" onClick={clearPairPreview}>ยกเลิก</button>
+      </div>
+      {showPairPreview && previewRequester && previewPartner && <div className="person" style={{ marginTop: 14 }}>
+        <div>
+          <b>{previewRequester.name} → {previewPartner.name}</b>
+          <p>{previewRequester.department || "ไม่ระบุฝ่าย"} · {previewPartner.department || "ไม่ระบุฝ่าย"}</p>
+          <span className="status">ตัวอย่างเท่านั้น · ไม่มีการบันทึกหรือส่งคำขอจริง</span>
+        </div>
+      </div>}
     </section>
 
     <section className="panel">
@@ -336,6 +411,7 @@ export default function AdminPage() {
                 <button className={`btn ${staff.active ? "danger" : "secondary"}`} disabled={busy || (!staff.complete && !staff.active)} onClick={() => void changeStaffStatus(staff)}>
                   {staff.active ? "ปิดใช้งาน" : "เปิดใช้งาน"}
                 </button>
+                <button className="btn danger" disabled={busy} onClick={() => void deleteStaff(staff)}>ลบ</button>
               </div>
             </td>
               </tr>)}
