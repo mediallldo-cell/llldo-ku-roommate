@@ -5,8 +5,38 @@ export const runtime = "nodejs";
 
 type Body = Record<string, unknown>;
 
-function mapSnapshot(data: Record<string, any>) {
-  const staff = Array.isArray(data.staff) ? data.staff.map((person: any) => ({
+type AppsScriptStaff = {
+  email: string;
+  name: string;
+  gender?: string;
+  department?: string;
+  position?: string;
+  photoUrl?: string;
+};
+
+type AppsScriptRequest = {
+  id: string;
+  requesterEmail: string;
+  requesterName?: string;
+  targetEmail: string;
+  targetName?: string;
+  status: string;
+  createdAt?: string;
+};
+
+type AppsScriptResponse = {
+  ok?: boolean;
+  error?: string;
+  message?: string;
+  staff?: AppsScriptStaff[];
+  received?: AppsScriptRequest[];
+  sent?: AppsScriptRequest[];
+  pair?: { id: string; memberEmails?: string[]; memberNames?: string[] } | null;
+  isAdmin?: boolean;
+};
+
+function mapSnapshot(data: AppsScriptResponse) {
+  const staff = Array.isArray(data.staff) ? data.staff.map((person) => ({
     email: person.email,
     name: person.name,
     gender: person.gender,
@@ -16,7 +46,7 @@ function mapSnapshot(data: Record<string, any>) {
     status: "available"
   })) : [];
 
-  const incoming = Array.isArray(data.received) ? data.received.map((item: any) => ({
+  const incoming = Array.isArray(data.received) ? data.received.map((item) => ({
     id: item.id,
     fromEmail: item.requesterEmail,
     fromName: item.requesterName || item.requesterEmail,
@@ -26,7 +56,7 @@ function mapSnapshot(data: Record<string, any>) {
     createdAt: item.createdAt
   })) : [];
 
-  const outgoing = Array.isArray(data.sent) ? data.sent.map((item: any) => ({
+  const outgoing = Array.isArray(data.sent) ? data.sent.map((item) => ({
     id: item.id,
     fromEmail: item.requesterEmail,
     fromName: item.requesterName || item.requesterEmail,
@@ -95,7 +125,7 @@ export async function POST(request: Request) {
       redirect: "follow"
     });
 
-    const data = await response.json() as Record<string, any>;
+    const data = await response.json() as AppsScriptResponse;
     if (!response.ok || data.ok === false) {
       return NextResponse.json(
         { error: data.error || "Google Apps Script ไม่สามารถดำเนินการได้" },

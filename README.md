@@ -10,6 +10,8 @@
 - Deploy เว็บไซต์บน Vercel
 
 ## 1. ติดตั้งและรันในเครื่อง
+ต้องใช้ Node.js 20.9.0 ขึ้นไป
+
 ```bash
 npm install
 cp .env.example .env.local

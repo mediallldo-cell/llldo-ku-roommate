@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Image from "next/image";
+import { useCallback, useEffect, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 
 type Staff = { email: string; name: string; department?: string; position?: string; gender?: string; photo?: string; status?: string };
@@ -12,30 +13,47 @@ export default function Home() {
   const { data: session, status } = useSession();
   const [data, setData] = useState<Data>({ staff: [], incoming: [], outgoing: [], pairs: [] });
   const [busy, setBusy] = useState(false);
+  const [loadedEmail, setLoadedEmail] = useState("");
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
   const email = session?.user?.email ?? "";
+  const loading = busy || Boolean(email && loadedEmail !== email);
 
-  async function api(action: string, payload: Record<string, unknown> = {}) {
+  const api = useCallback(async (action: string, payload: Record<string, unknown> = {}) => {
     const response = await fetch("/api/roommate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...payload }) });
     const result = await response.json();
     if (!response.ok || result.error) throw new Error(result.error || "เกิดข้อผิดพลาด");
     return result;
-  }
-  async function refresh() {
+  }, []);
+  const refresh = useCallback(async () => {
     if (!email) return;
     setBusy(true);
     try { const result = await api("bootstrap"); setData(result); }
     catch (e) { setMessage(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ"); }
     finally { setBusy(false); }
-  }
+  }, [api, email]);
   async function act(action: string, payload: Record<string, unknown> = {}) {
     setBusy(true); setMessage("");
     try { const result = await api(action, payload); setMessage(result.message || "ดำเนินการเรียบร้อย"); await refresh(); }
     catch (e) { setMessage(e instanceof Error ? e.message : "ดำเนินการไม่สำเร็จ"); }
     finally { setBusy(false); }
   }
-  useEffect(() => { if (email) void refresh(); }, [email]);
+  useEffect(() => {
+    if (!email) return;
+    let active = true;
+    async function load() {
+      try {
+        const result = await api("bootstrap");
+        if (active) setData(result);
+      } catch (e) {
+        if (active) setMessage(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ");
+      } finally {
+        if (active) setLoadedEmail(email);
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [api, email]);
 
   if (status === "loading") return <main className="shell"><div className="panel">กำลังตรวจสอบบัญชี...</div></main>;
   if (!session) return <main className="shell"><section className="panel" style={{maxWidth:520,margin:"12vh auto",textAlign:"center",padding:40}}>
@@ -51,11 +69,11 @@ export default function Home() {
       <div className="row"><span className="sub">{session.user?.name || email}</span><button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button></div>
     </header>
     {message && <div className="notice">{message}</div>}
-    <section className="panel"><div className="row"><div><h2>ค้นหาเพื่อนร่วมห้อง</h2><div className="sub">เลือกบุคลากรที่ยังพร้อมจับคู่ แล้วส่งคำขอเพื่อรอการยืนยัน</div></div><button className="btn secondary" disabled={busy} onClick={refresh}>รีเฟรช</button></div>
+    <section className="panel"><div className="row"><div><h2>ค้นหาเพื่อนร่วมห้อง</h2><div className="sub">เลือกบุคลากรที่ยังพร้อมจับคู่ แล้วส่งคำขอเพื่อรอการยืนยัน</div></div><button className="btn secondary" disabled={loading} onClick={refresh}>รีเฟรช</button></div>
       <input className="field" style={{marginTop:16,maxWidth:420}} placeholder="ค้นหาชื่อหรือหน่วยงาน..." value={search} onChange={e=>setSearch(e.target.value)}/>
-      {busy && <p className="sub">กำลังดำเนินการ...</p>}
+      {loading && <p className="sub">กำลังดำเนินการ...</p>}
       <div className="grid" style={{marginTop:18}}>{filtered.map(p=><article className="person" key={p.email}>
-        <img className="avatar" src={p.photo || "/avatar.svg"} alt="" />
+        <Image className="avatar" src={p.photo || "/avatar.svg"} alt="" width={54} height={54} unoptimized />
         <div style={{flex:1,minWidth:0}}><h3>{p.name}</h3><p>{p.position || "บุคลากร"} · {p.department || "ไม่ระบุหน่วยงาน"}</p><p>{p.gender || ""}</p></div>
         <button className="btn" disabled={busy || p.status !== "available"} onClick={()=>act("request",{toEmail:p.email})}>{p.status === "available" ? "ขอจับคู่" : "ไม่ว่าง"}</button>
       </article>)}</div>
