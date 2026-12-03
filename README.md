@@ -2,56 +2,82 @@
 
 ระบบจับคู่เพื่อนร่วมห้องพักสำหรับบุคลากร (ไม่รวมระบบจัดการกิจกรรมสัมมนา)
 
-## Stack
+## เทคโนโลยี
 - Next.js App Router + TypeScript
 - Google OAuth ผ่าน Auth.js
-- Google Sheets + Google Apps Script เป็น API/ฐานข้อมูล
-- Gmail notification ผ่าน MailApp
+- Google Sheets เป็นแหล่งเก็บข้อมูล
+- Google Apps Script แบบ Standalone เป็น API และส่งอีเมลผ่าน MailApp
+- Deploy เว็บไซต์บน Vercel
 
-## 1) ติดตั้ง
+## 1. ติดตั้งและรันในเครื่อง
 ```bash
 npm install
 cp .env.example .env.local
 npm run dev
 ```
 
-## 2) ตั้งค่า Google OAuth
-สร้าง OAuth Client ใน Google Cloud Console โดยเพิ่ม Authorized redirect URI:
-`https://YOUR_DOMAIN/api/auth/callback/google`
-และสำหรับ local:
-`http://localhost:3000/api/auth/callback/google`
+## 2. ตั้งค่า Google OAuth
+สร้าง OAuth Client ใน Google Cloud Console และเพิ่ม Authorized redirect URI:
+- Local: `http://localhost:3000/api/auth/callback/google`
+- Production: `https://YOUR_DOMAIN/api/auth/callback/google`
 
-กำหนด `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `AUTH_SECRET` ใน Vercel และ .env.local
+กำหนดค่าต่อไปนี้ใน `.env.local` และ Vercel Environment Variables:
+- `AUTH_GOOGLE_ID`
+- `AUTH_GOOGLE_SECRET`
+- `AUTH_SECRET`
+- `ALLOWED_EMAIL_DOMAIN` (เช่น `ku.th`)
 
-## 3) ตั้งค่า Apps Script
+## 3. ตั้งค่า Google Sheet
 1. สร้าง Google Sheet ใหม่
-2. เปิด Extensions > Apps Script แล้ววางไฟล์ `google-apps-script/Code.gs`
-3. ตั้ง Script Properties:
-   - `SPREADSHEET_ID` = ID ของ Google Sheet
-   - `ADMIN_EMAILS` = อีเมลผู้ดูแล คั่นด้วย comma
-   - `ALLOWED_DOMAIN` = โดเมนองค์กร เช่น `ku.th` (เว้นว่างหากไม่จำกัดโดเมน)
-4. Deploy > New deployment > Web app
+2. คัดลอก Spreadsheet ID จาก URL รูปแบบ `https://docs.google.com/spreadsheets/d/SPREADSHEET_ID/edit`
+3. แชร์ Sheet ให้บัญชี Google ที่ใช้เป็นเจ้าของ/รัน Apps Script มีสิทธิ์แก้ไข
+
+## 4. ตั้งค่า Apps Script แบบ Standalone
+1. เปิด [Google Apps Script](https://script.google.com/) และเปิดโปรเจกต์ Standalone ที่ต้องการใช้
+2. เปิดไฟล์ `Code.gs` ใน Repository นี้ แล้วคัดลอกเนื้อหาทั้งหมดไปวางใน Apps Script
+3. ไปที่ Project Settings > Script Properties แล้วเพิ่ม:
+   - `SPREADSHEET_ID` = ID ของ Google Sheet ในขั้นตอนที่ 3
+   - `API_SECRET` = สุ่ม secret ที่ยาวและคาดเดายาก
+   - `ADMIN_EMAILS` = อีเมลผู้ดูแล คั่นหลายอีเมลด้วย comma
+   - `PHOTO_FOLDER_ID` = (ไม่บังคับ) ID โฟลเดอร์ Google Drive สำหรับรูปบุคลากร
+4. บันทึก แล้วเลือกฟังก์ชัน `setupRoommateSheets` จากแถบด้านบนและกด Run หนึ่งครั้ง เพื่อสร้างชีต Staff, Requests, Pairs และ AuditLog อนุญาตสิทธิ์เมื่อ Google ขอ
+5. เลือก Deploy > New deployment > Web app:
    - Execute as: Me
    - Who has access: Anyone
-5. นำ URL /exec มาใส่ `APPS_SCRIPT_URL`
+6. กด Deploy และคัดลอก URL ที่ลงท้ายด้วย `/exec`
 
-หมายเหตุ: API ตรวจสอบ Google ID token ฝั่ง Apps Script ด้วย Google tokeninfo และตรวจโดเมนที่อนุญาตได้
+> หากแก้ไข Code.gs ภายหลัง ให้ไปที่ Deploy > Manage deployments > Edit แล้วเลือก New version ก่อน Deploy อีกครั้ง
 
-## 4) Environment variables
-ดู `.env.example`
+## 5. ตั้งค่า Vercel
+เพิ่ม Environment Variables:
+- `APPS_SCRIPT_URL` = URL Web App ที่ลงท้ายด้วย `/exec`
+- `APPS_SCRIPT_API_SECRET` = ค่าเดียวกันกับ Script Property `API_SECRET`
+- `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_SECRET`
+- `ALLOWED_EMAIL_DOMAIN` = `ku.th` (หรือโดเมนที่องค์กรอนุญาต)
 
-## ฟังก์ชันในรุ่นเริ่มต้น
-- Google sign-in
-- ดูรายชื่อบุคลากรที่ยังพร้อมจับคู่
-- ส่งคำขอ / ยืนยัน / ปฏิเสธ / ยกเลิกคำขอ
-- จับคู่สำเร็จเมื่อทั้งสองฝ่ายยืนยัน
-- Admin เพิ่ม/แก้ไข/ปิดใช้งานบุคลากร และดูรายการจับคู่
+ห้ามใส่ `API_SECRET` ลงในโค้ดฝั่ง Browser หรือส่งให้ผู้ใช้งานทั่วไป ค่า secret จะถูกส่งจาก API route ฝั่งเซิร์ฟเวอร์เท่านั้น
+
+## 6. เพิ่มข้อมูลบุคลากร
+เพิ่มแถวในชีต Staff โดยใช้หัวคอลัมน์:
+`email | name | gender | department | position | photoUrl | active | createdAt | updatedAt`
+
+ค่า gender ที่รองรับ: `ชาย`, `หญิง`, `ไม่ระบุ` (การแสดงรายชื่อเพื่อจับคู่จะกรองตามกลุ่มเพศเดียวกัน)
+ตั้งค่า active เป็น TRUE สำหรับบัญชีที่เปิดใช้งาน
+
+## ฟังก์ชันที่เชื่อมต่อในรุ่นปัจจุบัน
+- Google sign-in ผ่าน Auth.js
+- โหลดรายชื่อบุคลากรที่ยังว่างและอยู่ในกลุ่มเพศเดียวกัน
+- ส่งคำขอจับคู่
+- ผู้รับคำขอยืนยันหรือปฏิเสธ
+- ผู้ส่งยกเลิกคำขอที่ยังรอการตอบรับ
+- บันทึกคู่พักแบบ 2 คนเมื่อยืนยันสำเร็จ
+- ผู้ดูแลเพิ่มหรือแก้ไขข้อมูลบุคลากรผ่านหน้าจอที่มีอยู่
 - บันทึก AuditLog และส่งอีเมลแจ้งเตือน
 
-## ความปลอดภัยและข้อจำกัด
-- ใช้ Google OAuth ไม่เก็บรหัสผ่าน
-- จำกัดอีเมลด้วย ALLOWED_DOMAIN และ ADMIN_EMAILS
-- ทุกการเปลี่ยนสถานะใช้ LockService ป้องกัน race condition ใน Apps Script
-- ห้ามใส่ secret ใน source code; ตั้งค่าใน Vercel Environment Variables / Script Properties
-- Google Sheets เหมาะกับระบบขนาดเล็กถึงกลาง หากมีผู้ใช้พร้อมกันจำนวนมากควรย้ายไปฐานข้อมูล transactional
-- ผู้ดูแลควรตรวจสอบนโยบายข้อมูลส่วนบุคคลและสิทธิ์การเข้าถึงรูปภาพก่อนเปิดใช้งานจริง
+## ข้อจำกัดที่ควรทราบ
+- โครงสร้างคู่พักในรุ่นนี้ยังรองรับสมาชิก 2 คนต่อคู่เท่านั้น ยังไม่ใช่ระบบจัดห้องแบบหลายคน
+- หน้าผู้ดูแลในรุ่นปัจจุบันมีฟอร์มเพิ่ม/แก้ไขข้อมูลบุคลากรเบื้องต้น ยังไม่มี CRUD ผู้ดูแลครบทุกส่วนหรือรายงาน Excel/PDF
+- การยืนยันการจับคู่ทำเมื่อผู้รับคำขอกด "ยืนยัน" ซึ่งเป็นการตอบรับของอีกฝ่าย ส่วนผู้ส่งเป็นผู้เริ่มคำขอ
+- API ใช้ secret ระหว่าง Next.js server กับ Apps Script และใช้ session จาก Google OAuth เพื่อระบุตัวผู้ใช้ ห้ามเปิดเผย secret
+- Google Sheets เหมาะกับระบบขนาดเล็กถึงกลาง หากมีการใช้งานพร้อมกันจำนวนมากควรพิจารณาฐานข้อมูลแบบ transactional
+- ตรวจสอบสิทธิ์การเข้าถึงรูปภาพและนโยบายข้อมูลส่วนบุคคลก่อนเปิดใช้จริง
