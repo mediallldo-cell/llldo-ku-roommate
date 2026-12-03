@@ -110,7 +110,7 @@ export default function Home() {
   const partnerOptions = availablePartners.filter(person => person.department === partnerDepartment);
   const selectedPartner = availablePartners.find(person => person.rosterId === selectedPartnerRosterId);
   return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}>
-    <header className="top"><div className="brand"><div className="logo">KU</div><div><h1>LLLdo KU Roommate</h1><div className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</div></div></div>
+    <header id="home" className="top"><div className="brand"><div className="logo">KU</div><div><h1>LLLdo KU Roommate</h1><div className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</div></div></div>
       <div className="row"><span className="sub">{session.user?.name || email}</span>{data.isAdmin && <Link className="btn secondary" href="/admin">Admin</Link>}<button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button></div>
     </header>
     {message && <div className="notice">{message}</div>}
@@ -150,10 +150,45 @@ export default function Home() {
         </>}
     </section>}
 
-    {data.registered && <>
-      <section className="panel"><div className="row"><div><h2>ขั้นตอนที่ 2 — เลือกเพื่อนร่วมห้อง</h2><div className="sub">เลือกฝ่ายและชื่อจากรายชื่อที่ยังว่าง ชื่อตนเองจะไม่แสดงในตัวเลือก เมื่อยืนยันแล้ว อีกฝ่ายต้องตอบรับก่อนจึงจะจับคู่สำเร็จ</div></div><button className="btn secondary" disabled={loading} onClick={refresh}>รีเฟรช</button></div>
-        {loading && <p className="sub">กำลังดำเนินการ...</p>}
-        {!loading && !availablePartners.length && <div className="empty">ขณะนี้ไม่มีรายชื่ออื่นที่พร้อมให้เลือกจับคู่</div>}
+    {data.registered && <section className="panel">
+      <div className="row">
+        <div>
+          <h2>{data.incoming.length ? "มีคำขอจับคู่ถึงคุณ" : data.pairs.length ? "จับคู่สำเร็จ" : data.outgoing.length ? "ส่งคำขอแล้ว" : "ขั้นตอนที่ 2 — เลือกเพื่อนร่วมห้อง"}</h2>
+          <div className="sub">
+            {data.incoming.length
+              ? "ตรวจสอบคำขอ แล้วเลือกยืนยันจับคู่หรือยกเลิกคำขอ"
+              : data.pairs.length
+                ? "คุณมีคู่พักที่ยืนยันแล้ว"
+                : data.outgoing.length
+                  ? "รออีกฝ่ายตอบรับ คุณสามารถยกเลิกคำขอได้"
+                  : "เลือกฝ่ายและชื่อจากรายชื่อที่ยังว่าง ชื่อตนเองจะไม่แสดงในตัวเลือก"}
+          </div>
+        </div>
+        <div className="row">
+          {!data.incoming.length && !data.pairs.length && !data.outgoing.length &&
+            <button className="btn secondary" disabled={loading} onClick={refresh}>รีเฟรช</button>}
+          <Link className="btn secondary" href="/#home">กลับหน้าแรก</Link>
+        </div>
+      </div>
+      {loading && <p className="sub">กำลังดำเนินการ...</p>}
+      {!loading && data.incoming.length > 0 && data.incoming.map(request => <article key={request.id} className="person" style={{marginTop:14}}>
+        <div style={{flex:1}}><b>{request.fromName}</b><p>{request.fromEmail}</p><span className="status">รอการตอบรับ</span></div>
+        <div className="row">
+          <button className="btn" disabled={busy} onClick={() => void act("accept",{requestId:request.id})}>ยืนยันจับคู่</button>
+          <button className="btn danger" disabled={busy} onClick={() => void act("reject",{requestId:request.id})}>ยกเลิกคำขอ</button>
+        </div>
+      </article>)}
+      {!loading && data.pairs.length > 0 && <div className="grid" style={{marginTop:14}}>
+        {data.pairs.map(pair => <article className="person" key={pair.id}>
+          <div><b>{pair.member1Name} + {pair.member2Name}</b><p>{pair.member1Email} / {pair.member2Email}</p><span className="status">จับคู่สำเร็จ</span></div>
+        </article>)}
+      </div>}
+      {!loading && !data.incoming.length && !data.pairs.length && data.outgoing.length > 0 && data.outgoing.map(request => <article key={request.id} className="person" style={{marginTop:14}}>
+        <div style={{flex:1}}><b>{request.toName}</b><p>{request.toEmail || "อีกฝ่ายจะเห็นคำขอเมื่อเข้าสู่ระบบ"}</p><span className="status">รอการตอบรับ</span></div>
+        <button className="btn danger" disabled={busy} onClick={() => void act("cancel",{requestId:request.id})}>ยกเลิกคำขอ</button>
+      </article>)}
+      {!loading && !data.incoming.length && !data.pairs.length && !data.outgoing.length && <>
+        {!availablePartners.length && <div className="empty">ขณะนี้ไม่มีรายชื่ออื่นที่พร้อมให้เลือกจับคู่</div>}
         <div className="grid" style={{marginTop:16}}>
           <label>ฝ่าย
             <select className="field" value={partnerDepartment} onChange={event => {
@@ -182,13 +217,8 @@ export default function Home() {
             setPartnerDepartment("");
           }}>ยกเลิก</button>
         </div>
-      </section>
-      <section className="grid">
-        <div className="panel"><h2>คำขอที่ได้รับ</h2>{data.incoming.length ? data.incoming.map(r=><div key={r.id} className="person" style={{marginTop:10}}><div style={{flex:1}}><b>{r.fromName}</b><p>{r.fromEmail}</p><span className="status">รอการตอบรับ</span></div><div className="row"><button className="btn" disabled={busy} onClick={()=>void act("accept",{requestId:r.id})}>ยืนยันจับคู่</button><button className="btn danger" disabled={busy} onClick={()=>void act("reject",{requestId:r.id})}>ยกเลิกคำขอ</button></div></div>) : <div className="empty">ยังไม่มีคำขอ</div>}</div>
-        <div className="panel"><h2>คำขอที่ส่งไป</h2>{data.outgoing.length ? data.outgoing.map(r=><div key={r.id} className="person" style={{marginTop:10}}><div><b>{r.toName}</b><p>{r.toEmail || "อีกฝ่ายจะเห็นคำขอเมื่อเข้าสู่ระบบ"}</p><span className="status">รอการตอบรับ</span></div><button className="btn danger" disabled={busy} onClick={()=>void act("cancel",{requestId:r.id})}>ยกเลิก</button></div>) : <div className="empty">ยังไม่มีคำขอที่รออยู่</div>}</div>
-      </section>
-      <section className="panel"><h2>คู่พักที่ยืนยันแล้ว</h2>{data.pairs.length ? <div className="grid">{data.pairs.map(p=><div className="person" key={p.id}><div><b>{p.member1Name} + {p.member2Name}</b><p>{p.member1Email} / {p.member2Email}</p><span className="status">จับคู่สำเร็จ</span></div></div>)}</div> : <div className="empty">ยังไม่มีคู่พักที่ยืนยันแล้ว</div>}</section>
-    </>}
+      </>}
+    </section>}
 
     <footer className="sub" style={{textAlign:"center",padding:20}}>LLLdo KU Roommate</footer>
   </main>;
