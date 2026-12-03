@@ -1,0 +1,10 @@
+@import url('https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap');
+:root{--green:#176b45;--mint:#eaf5ee;--ink:#17352a;--muted:#6b7b73;--line:#dce8e0}
+*{box-sizing:border-box}body{margin:0;background:#f5f8f5;color:var(--ink);font-family:Prompt, sans-serif}
+button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1100px;margin:auto;padding:28px 20px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:30px}.brand{display:flex;align-items:center;gap:12px}.logo{width:48px;height:48px;border-radius:15px;background:var(--green);color:white;display:grid;place-items:center;font-weight:700}
+h1{font-size:27px;margin:0}h2{font-size:20px;margin:0 0 12px}.sub{color:var(--muted);font-size:14px}.panel{background:white;border:1px solid var(--line);border-radius:20px;padding:22px;box-shadow:0 8px 28px #17352a0a;margin-bottom:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:15px}.person{border:1px solid var(--line);border-radius:16px;padding:17px;display:flex;gap:13px;align-items:center}.avatar{width:54px;height:54px;border-radius:50%;object-fit:cover;background:var(--mint)}.person h3{font-size:16px;margin:0 0 3px}.person p{font-size:12px;color:var(--muted);margin:0}
+.btn{border:0;border-radius:12px;background:var(--green);color:white;padding:10px 16px;font-weight:500}.btn:disabled{opacity:.55;cursor:not-allowed}.btn.secondary{background:var(--mint);color:var(--green)}.btn.danger{background:#fff0ed;color:#b63b2d}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.status{font-size:12px;padding:5px 10px;border-radius:99px;background:var(--mint);color:var(--green)}.field{padding:11px 13px;border:1px solid var(--line);border-radius:11px;width:100%;background:white}.empty{text-align:center;padding:30px;color:var(--muted)}.notice{padding:12px 14px;border-radius:12px;background:#fff8df;color:#795d10;margin:12px 0}
+@media(max-width:600px){.top{align-items:flex-start}h1{font-size:22px}.panel{padding:17px}.shell{padding:18px 14px}}
