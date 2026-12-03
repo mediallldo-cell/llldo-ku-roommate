@@ -104,8 +104,8 @@ function snapshot_(actor) {
     me: publicStaff_(me),
     isAdmin: isAdmin_(actor),
     staff: sameGender.map(publicStaff_),
-    sent: requests.filter(r => String(r.requesterEmail).toLowerCase() === actor).map(decorate),
-    received: requests.filter(r => String(r.targetEmail).toLowerCase() === actor).map(decorate),
+    sent: requests.filter(r => r.status === "pending" && String(r.requesterEmail).toLowerCase() === actor).map(decorate),
+    received: requests.filter(r => r.status === "pending" && String(r.targetEmail).toLowerCase() === actor).map(decorate),
     pair
   };
 }
@@ -186,8 +186,8 @@ function addStaff_(form, photoBase64, mimeType, actor) {
   const email = String(form.email || "").trim().toLowerCase();
   const name = String(form.name || "").trim();
   const gender = String(form.gender || "").trim();
-  if (!email || !name || !["ชาย","หญิง"].includes(gender)) {
-    throw new Error("กรุณากรอกอีเมล ชื่อ และกลุ่มเพศ (ชาย/หญิง) ให้ครบถ้วน");
+  if (!email || !name || !["ชาย","หญิง","ไม่ระบุ"].includes(gender)) {
+    throw new Error("กรุณากรอกอีเมล ชื่อ และกลุ่มเพศให้ครบถ้วน");
   }
   let photoUrl = "";
   if (photoBase64) {
