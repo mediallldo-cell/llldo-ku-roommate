@@ -95,7 +95,17 @@ export async function POST(request: Request) {
       redirect: "follow"
     });
 
-    const data = await response.json() as Record<string, any>;
+    const raw = await response.text();
+    let data: Record<string, any>;
+    try {
+      data = JSON.parse(raw) as Record<string, any>;
+    } catch {
+      const contentType = response.headers.get("content-type") || "ไม่ระบุ";
+      const hint = raw.replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim().slice(0, 180);
+      throw new Error(
+        `Google Apps Script ตอบกลับไม่ใช่ JSON (HTTP ${response.status}, ${contentType}) — ตรวจสอบว่า Deploy เป็น Web app, ตั้งค่า Who has access เป็น Anyone และใช้ URL ที่ลงท้ายด้วย /exec แล้วหรือยัง${hint ? ` | ${hint}` : ""}`
+      );
+    }
     if (!response.ok || data.ok === false) {
       return NextResponse.json(
         { error: data.error || "Google Apps Script ไม่สามารถดำเนินการได้" },
