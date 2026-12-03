@@ -109,7 +109,6 @@ export default function Home() {
   const partnerDepartments = [...new Set(availablePartners.map(person => person.department))].sort((a, b) => a.localeCompare(b, "th"));
   const partnerOptions = availablePartners.filter(person => person.department === partnerDepartment);
   const selectedPartner = availablePartners.find(person => person.rosterId === selectedPartnerRosterId);
-  const departments = [...new Set(data.roster.map(person => person.department))].sort((a, b) => a.localeCompare(b, "th"));
   return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}>
     <header className="top"><div className="brand"><div className="logo">KU</div><div><h1>LLLdo KU Roommate</h1><div className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</div></div></div>
       <div className="row"><span className="sub">{session.user?.name || email}</span>{data.isAdmin && <Link className="btn secondary" href="/admin">Admin</Link>}<button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button></div>
@@ -191,16 +190,6 @@ export default function Home() {
       <section className="panel"><h2>คู่พักที่ยืนยันแล้ว</h2>{data.pairs.length ? <div className="grid">{data.pairs.map(p=><div className="person" key={p.id}><div><b>{p.member1Name} + {p.member2Name}</b><p>{p.member1Email} / {p.member2Email}</p><span className="status">จับคู่สำเร็จ</span></div></div>)}</div> : <div className="empty">ยังไม่มีคู่พักที่ยืนยันแล้ว</div>}</section>
     </>}
 
-    <section className="panel">
-      <div className="row"><div><h2>รายชื่อทั้งหมด แยกตามฝ่าย</h2><div className="sub">{data.roster.length} รายชื่อ</div></div></div>
-      {departments.length ? departments.map(department=><section className="roster-group" key={department}>
-        <h3>{department} · {data.roster.filter(person=>person.department===department).length} คน</h3>
-        <div className="roster-list">{data.roster.filter(person=>person.department===department).map(person=><article className="roster-person" key={person.rosterId}>
-          <div><b>{person.name}</b><p>{person.position || ""}</p></div>
-          <span className="status">{person.isMe?"คุณ":person.claimed?"ลงทะเบียนแล้ว":"ยังไม่ลงทะเบียน"}</span>
-        </article>)}</div>
-      </section>) : <div className="empty">ยังไม่มีรายชื่อ กรุณาให้ผู้ดูแลนำเข้ารายชื่อจากหน้า Admin</div>}
-    </section>
     <footer className="sub" style={{textAlign:"center",padding:20}}>LLLdo KU Roommate</footer>
   </main>;
 }

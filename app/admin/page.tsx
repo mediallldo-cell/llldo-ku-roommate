@@ -82,7 +82,7 @@ export default function AdminPage() {
   const [showPairPreview, setShowPairPreview] = useState(false);
 
   function handleButtonSound(event: MouseEvent<HTMLElement>) {
-    if (event.target instanceof Element && event.target.closest("button, a.btn")) playUiSound();
+    if (event.target instanceof Element && event.target.closest("button, a.btn, a.admin-nav-link")) playUiSound();
   }
 
   function handleSelectSound(event: ChangeEvent<HTMLElement>) {
@@ -304,7 +304,19 @@ export default function AdminPage() {
 
     {message && <div className="notice">{message}</div>}
 
-    <section className="grid" aria-label="ภาพรวมระบบ">
+    <div className="admin-layout">
+      <aside className="admin-sidebar">
+        <nav aria-label="เมนูผู้ดูแล">
+          <a className="admin-nav-link" href="#overview">ภาพรวม</a>
+          <a className="admin-nav-link" href="#pair-preview">ทดลองเลือกคู่</a>
+          <a className="admin-nav-link" href="#staff-form">เพิ่มบุคลากร</a>
+          <a className="admin-nav-link" href="#staff-list">รายชื่อบุคลากร</a>
+          <a className="admin-nav-link" href="#confirmed-pairs">คู่ที่จับคู่แล้ว</a>
+          <a className="admin-nav-link" href="#print-report">รายงาน</a>
+        </nav>
+      </aside>
+      <div className="admin-content">
+    <section id="overview" className="grid" aria-label="ภาพรวมระบบ">
       <article className="panel"><div className="sub">บุคลากรที่ใช้งาน</div><h2>{dashboard.stats.totalStaff}</h2></article>
       <article className="panel"><div className="sub">บุคลากรที่ปิดใช้งาน</div><h2>{dashboard.stats.inactiveStaff}</h2></article>
       <article className="panel"><div className="sub">รายชื่อที่ยังไม่เชื่อมบัญชี</div><h2>{dashboard.stats.incompleteStaff}</h2></article>
@@ -312,7 +324,7 @@ export default function AdminPage() {
       <article className="panel"><div className="sub">คู่พักที่ยืนยันแล้ว</div><h2>{dashboard.stats.activePairs}</h2></article>
     </section>
 
-    <section className="panel no-print">
+    <section id="pair-preview" className="panel no-print">
       <div>
         <h2>ทดลองเลือกคู่</h2>
         <p className="sub">เลือกชื่อใดก็ได้เพื่อดูตัวอย่างหน้าจอ การทดลองนี้ไม่บันทึกข้อมูลและไม่ส่งอีเมล</p>
@@ -355,7 +367,7 @@ export default function AdminPage() {
       </div>}
     </section>
 
-    <section className="panel">
+    <section id="staff-form" className="panel">
       <div className="row">
         <div><h2>{editingRosterId ? "แก้ไขข้อมูลบุคลากร" : "เพิ่มบุคลากร"}</h2><div className="sub">กรอกอีเมลและชื่อเพื่อเปิดใช้บัญชีสำหรับจับคู่</div></div>
         {editingRosterId && <button className="btn secondary" type="button" onClick={resetForm}>ยกเลิกการแก้ไข</button>}
@@ -373,7 +385,7 @@ export default function AdminPage() {
       </form>
     </section>
 
-    <section className="panel">
+    <section id="staff-list" className="panel">
       <div className="row">
         <div><h2>รายชื่อบุคลากร</h2><div className="sub">ทั้งหมด {dashboard.staff.length} ราย</div></div>
         <div className="row no-print">
@@ -422,6 +434,27 @@ export default function AdminPage() {
       </div>
     </section>
 
+    <section id="confirmed-pairs" className="panel">
+      <div className="row">
+        <div><h2>รายชื่อบุคลากรที่จับคู่แล้ว</h2><div className="sub">ยืนยันการจับคู่แล้ว {dashboard.confirmedPairs.length} คู่</div></div>
+      </div>
+      {dashboard.confirmedPairs.length ? <div style={{ overflowX: "auto", marginTop: 16 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
+          <thead><tr>{["ฝ่าย", "บุคลากรคนที่ 1", "อีเมล", "บุคลากรคนที่ 2", "อีเมล", "วันที่ยืนยัน"].map((heading) =>
+            <th key={heading} style={{ padding: 10, borderBottom: "1px solid var(--line)", whiteSpace: "nowrap" }}>{heading}</th>
+          )}</tr></thead>
+          <tbody>{dashboard.confirmedPairs.map((pair) => <tr key={pair.id}>
+            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Department || "—"}</td>
+            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Name}</td>
+            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Email}</td>
+            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member2Name}</td>
+            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member2Email}</td>
+            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.createdAt || "—"}</td>
+          </tr>)}</tbody>
+        </table>
+      </div> : <div className="empty">ยังไม่มีบุคลากรที่ยืนยันการจับคู่</div>}
+    </section>
+
     <section id="print-report">
       <h1>รายงานการจับคู่เพื่อนร่วมห้อง</h1>
       <p>จัดกลุ่มตามฝ่ายของผู้ส่งคำขอ · รวมคำขอทุกสถานะและคู่ที่ยืนยันแล้ว</p>
@@ -446,6 +479,8 @@ export default function AdminPage() {
         </tr>)}</tbody>
       </table>
     </section>
+      </div>
+    </div>
   </main>;
 }
 
