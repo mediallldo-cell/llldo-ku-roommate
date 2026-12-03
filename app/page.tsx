@@ -18,7 +18,13 @@ export default function Home() {
 
   async function api(action: string, payload: Record<string, unknown> = {}) {
     const response = await fetch("/api/roommate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...payload }) });
-    const result = await response.json();
+    const raw = await response.text();
+    let result: Record<string, any>;
+    try {
+      result = JSON.parse(raw) as Record<string, any>;
+    } catch {
+      throw new Error(`API ของเว็บไซต์ตอบกลับไม่ใช่ JSON (HTTP ${response.status}) อาจเป็นหน้า 404 หรือ Server Error กรุณาตรวจสอบการ Deploy ล่าสุด`);
+    }
     if (!response.ok || result.error) throw new Error(result.error || "เกิดข้อผิดพลาด");
     return result;
   }
