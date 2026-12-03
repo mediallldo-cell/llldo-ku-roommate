@@ -4,7 +4,7 @@ import Providers from "./providers";
 
 export const metadata: Metadata = {
   title: "LLLdo KU Roommate",
-  description: "ระบบจับคู่เพื่อนร่วมห้องพักสำหรับบุคลากร"
+  description: "ระบบจับคู่เพื่อนร่วมห้องพัก LLLDO KU"
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

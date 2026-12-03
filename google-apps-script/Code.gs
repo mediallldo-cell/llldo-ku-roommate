@@ -5,7 +5,7 @@
  */
 const SHEETS = { STAFF: "Staff", REQUESTS: "Requests", PAIRS: "Pairs", AUDIT: "AuditLog" };
 const HEADERS = {
-  Staff: ["email","name","gender","department","position","photoUrl","active","createdAt","updatedAt"],
+  Staff: ["email","name","gender","department","position","photoUrl","active","createdAt","updatedAt","rosterId","sourceId"],
   Requests: ["id","requesterEmail","targetEmail","status","createdAt","updatedAt"],
   Pairs: ["id","memberEmails","memberNames","status","createdAt"],
   AuditLog: ["id","actorEmail","action","details","createdAt"]
@@ -42,6 +42,14 @@ function doPost(e) {
       lock.waitLock(20000);
       try {
         result = setStaffStatus_(actor, String(body.email || ""), body.active === true);
+      } finally {
+        lock.releaseLock();
+      }
+    } else if (action === "importSeminarRoster") {
+      requireAdmin_(actor);
+      lock.waitLock(20000);
+      try {
+        result = importSeminarRoster_(body.roster, actor);
       } finally {
         lock.releaseLock();
       }
@@ -86,6 +94,21 @@ function ensureSheets_() {
       sh.appendRow(HEADERS[name]);
       sh.setFrozenRows(1);
       sh.getRange(1,1,1,HEADERS[name].length).setFontWeight("bold").setBackground("#eeeafd");
+    } else {
+      const currentHeaders = sh.getRange(1,1,1,sh.getLastColumn()).getValues()[0].map(String);
+      HEADERS[name].forEach(header => {
+        if (!currentHeaders.includes(header)) {
+          currentHeaders.push(header);
+          sh.getRange(1,currentHeaders.length).setValue(header);
+        }
+      });
+      if (name === SHEETS.STAFF && sh.getLastRow() > 1) {
+        const rosterIdColumn = currentHeaders.indexOf("rosterId") + 1;
+        const rosterIds = sh.getRange(2,rosterIdColumn,sh.getLastRow()-1,1).getValues();
+        rosterIds.forEach((row,index) => {
+          if (!row[0]) sh.getRange(index+2,rosterIdColumn).setValue(Utilities.getUuid());
+        });
+      }
     }
   });
 }
@@ -126,23 +149,116 @@ function adminDashboard_() {
   const requests = readObjects_(SHEETS.REQUESTS);
   const pairs = readObjects_(SHEETS.PAIRS).filter(p => p.status === "active");
   const activeStaff = staff.filter(isStaffActive_);
+  const staffByEmail = new Map(staff.map(s => [String(s.email).trim().toLowerCase(), s]));
   return {
     isAdmin: true,
-    staff: staff.map(s => ({ ...publicStaff_(s), active: isStaffActive_(s) })),
+    staff: staff.map(s => ({
+      ...publicStaff_(s),
+      rosterId: s.rosterId || "",
+      active: isStaffActive_(s),
+      complete: isStaffComplete_(s)
+    })),
+    requests: requests.map(r => {
+      const requester = staffByEmail.get(String(r.requesterEmail).trim().toLowerCase());
+      const target = staffByEmail.get(String(r.targetEmail).trim().toLowerCase());
+      return {
+        id: r.id,
+        requesterEmail: r.requesterEmail,
+        requesterName: requester ? requester.name : r.requesterEmail,
+        requesterDepartment: requester ? requester.department : "",
+        targetEmail: r.targetEmail,
+        targetName: target ? target.name : r.targetEmail,
+        targetDepartment: target ? target.department : "",
+        status: r.status,
+        createdAt: r.createdAt
+      };
+    }),
+    confirmedPairs: pairs.map(p => {
+      const emails = parseEmails_(p.memberEmails);
+      const first = staffByEmail.get(emails[0]) || {};
+      const second = staffByEmail.get(emails[1]) || {};
+      const names = parseStringArray_(p.memberNames);
+      return {
+        id: p.id,
+        member1Email: emails[0] || "",
+        member1Name: names[0] || first.name || emails[0] || "",
+        member1Department: first.department || "",
+        member2Email: emails[1] || "",
+        member2Name: names[1] || second.name || emails[1] || "",
+        member2Department: second.department || "",
+        createdAt: p.createdAt
+      };
+    }),
     stats: {
       totalStaff: activeStaff.length,
-      inactiveStaff: staff.length - activeStaff.length,
+      inactiveStaff: staff.filter(s => isStaffComplete_(s) && !isStaffActive_(s)).length,
+      incompleteStaff: staff.filter(s => !isStaffComplete_(s)).length,
       pendingRequests: requests.filter(r => r.status === "pending").length,
       activePairs: pairs.length
     }
   };
 }
 
+function importSeminarRoster_(roster, actor) {
+  if (!Array.isArray(roster) || roster.length === 0 || roster.length > 500) {
+    throw new Error("ไม่พบรายชื่อที่นำเข้าได้ หรือจำนวนรายชื่อเกิน 500 ราย");
+  }
+  const existing = readObjects_(SHEETS.STAFF);
+  const sourceIds = new Set(existing.map(s => String(s.sourceId || "")));
+  const existingNames = new Set(existing.map(s =>
+    String(s.name || "").trim().toLowerCase() + "|" + String(s.department || "").trim().toLowerCase()
+  ));
+  let imported = 0;
+  let skipped = 0;
+  roster.forEach(item => {
+    const sourceId = String(item.sourceId || "").trim();
+    const name = safeSheetText_(String(item.name || "").trim());
+    const department = safeSheetText_(String(item.department || "").trim());
+    const position = safeSheetText_(String(item.position || "").trim());
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(sourceId) || !name || !department) {
+      skipped++;
+      return;
+    }
+    const nameKey = name.toLowerCase() + "|" + department.toLowerCase();
+    if (sourceIds.has(sourceId) || existingNames.has(nameKey)) {
+      skipped++;
+      return;
+    }
+    const values = {
+      email: "",
+      name,
+      gender: "",
+      department,
+      position,
+      photoUrl: "",
+      active: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      rosterId: Utilities.getUuid(),
+      sourceId
+    };
+    append_(SHEETS.STAFF, HEADERS.Staff.map(h => values[h] ?? ""));
+    sourceIds.add(sourceId);
+    existingNames.add(nameKey);
+    imported++;
+  });
+  if (imported) audit_(actor, "IMPORT_SEMINAR_ROSTER", { imported, skipped });
+  return {
+    message: `นำเข้ารายชื่อใหม่ ${imported} รายการ; ข้ามรายการซ้ำหรือข้อมูลไม่ครบ ${skipped} รายการ`,
+    imported,
+    skipped
+  };
+}
+
 function setStaffStatus_(actor, email, active) {
   const normalizedEmail = email.trim().toLowerCase();
   if (!normalizedEmail) throw new Error("กรุณาระบุอีเมลบุคลากร");
-  const exists = readObjects_(SHEETS.STAFF).some(s => String(s.email).trim().toLowerCase() === normalizedEmail);
-  if (!exists) throw new Error("ไม่พบข้อมูลบุคลากร");
+  const staff = readObjects_(SHEETS.STAFF).find(s => String(s.email).trim().toLowerCase() === normalizedEmail);
+  if (!staff) throw new Error("ไม่พบข้อมูลบุคลากร");
+  if (active && !String(staff.name || "").trim()) throw new Error("กรุณากรอกชื่อบุคลากรก่อนเปิดใช้งาน");
+  if (active && !["ชาย","หญิง","ไม่ระบุ"].includes(String(staff.gender || "").trim())) {
+    throw new Error("กรุณากรอกกลุ่มเพศก่อนเปิดใช้งาน");
+  }
   updateById_(SHEETS.STAFF, "email", normalizedEmail, { active, updatedAt: new Date() });
   audit_(actor, active ? "ACTIVATE_STAFF" : "DEACTIVATE_STAFF", { email: normalizedEmail });
   return { message: active ? "เปิดใช้งานบุคลากรแล้ว" : "ปิดใช้งานบุคลากรแล้ว" };
@@ -222,6 +338,7 @@ function cancelRequest_(actor, requestId) {
 
 function addStaff_(form, photoBase64, mimeType, actor) {
   const email = String(form.email || "").trim().toLowerCase();
+  const rosterId = String(form.rosterId || "").trim();
   const name = String(form.name || "").trim();
   const gender = String(form.gender || "").trim();
   if (!email || !name || !["ชาย","หญิง","ไม่ระบุ"].includes(gender)) {
@@ -237,7 +354,15 @@ function addStaff_(form, photoBase64, mimeType, actor) {
     file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     photoUrl = "https://drive.google.com/uc?export=view&id=" + file.getId();
   }
-  const existing = readObjects_(SHEETS.STAFF).find(s => String(s.email).toLowerCase() === email);
+  const allStaff = readObjects_(SHEETS.STAFF);
+  const existing = allStaff.find(s => rosterId
+    ? String(s.rosterId || "") === rosterId
+    : String(s.email).toLowerCase() === email
+  );
+  if (allStaff.some(s => String(s.email || "").trim().toLowerCase() === email &&
+    String(s.rosterId || "") !== String(existing ? existing.rosterId : ""))) {
+    throw new Error("อีเมลนี้ถูกใช้กับบุคลากรคนอื่นแล้ว");
+  }
   const now = new Date();
   const values = {
     email, name, gender,
@@ -246,9 +371,11 @@ function addStaff_(form, photoBase64, mimeType, actor) {
     photoUrl: photoUrl || (existing ? existing.photoUrl : ""),
     active: true,
     createdAt: existing ? existing.createdAt : now,
-    updatedAt: now
+    updatedAt: now,
+    rosterId: existing ? existing.rosterId : Utilities.getUuid(),
+    sourceId: existing ? existing.sourceId : ""
   };
-  if (existing) updateById_(SHEETS.STAFF, "email", email, values);
+  if (existing) updateById_(SHEETS.STAFF, rosterId ? "rosterId" : "email", rosterId || email, values);
   else append_(SHEETS.STAFF, HEADERS.Staff.map(h => values[h] ?? ""));
   audit_(actor, "ADD_OR_UPDATE_STAFF", { email });
   return { message: "บันทึกข้อมูลบุคลากรแล้ว" };
@@ -272,7 +399,11 @@ function requireAdmin_(email) {
 }
 function isStaffActive_(staff) {
   const active = String(staff.active).trim().toLowerCase();
-  return active !== "false" && active !== "0";
+  return active !== "false" && active !== "0" && isStaffComplete_(staff);
+}
+function isStaffComplete_(staff) {
+  return Boolean(String(staff.email || "").trim() && String(staff.name || "").trim()) &&
+    ["ชาย","หญิง","ไม่ระบุ"].includes(String(staff.gender || "").trim());
 }
 function publicStaff_(s) {
   return { email:s.email, name:s.name, gender:s.gender, department:s.department, position:s.position, photoUrl:s.photoUrl || "" };
@@ -334,6 +465,9 @@ function mailHtml_(title,body,color) {
 }
 function escapeHtml_(s) {
   return String(s).replace(/[&<>"']/g,c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function safeSheetText_(value) {
+  return /^[=+\-@]/.test(value) ? "'" + value : value;
 }
 function safeEqual_(a,b) {
   if (a.length !== b.length) return false;

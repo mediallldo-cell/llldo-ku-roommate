@@ -59,23 +59,23 @@ export default function Home() {
   if (status === "loading") return <main className="shell"><div className="panel">กำลังตรวจสอบบัญชี...</div></main>;
   if (!session) return <main className="shell"><section className="panel" style={{maxWidth:520,margin:"12vh auto",textAlign:"center",padding:40}}>
     <div className="logo" style={{margin:"0 auto 18px"}}>KU</div><h1>LLLdo KU Roommate</h1>
-    <p className="sub">ระบบจับคู่เพื่อนร่วมห้องพักสำหรับบุคลากร</p>
-    <p style={{margin:"28px 0"}}>เข้าสู่ระบบด้วยบัญชี Google ของหน่วยงาน</p>
+    <p className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</p>
+    <p style={{margin:"28px 0"}}>เข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาต</p>
     <button className="btn" onClick={() => signIn("google")}>เข้าสู่ระบบด้วย Google</button>
   </section></main>;
 
   const filtered = data.staff.filter(p => p.email.toLowerCase() !== email.toLowerCase() && [p.name,p.department,p.position].join(" ").toLowerCase().includes(search.toLowerCase()));
   return <main className="shell">
     <header className="top"><div className="brand"><div className="logo">KU</div><div><h1>LLLdo KU Roommate</h1><div className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</div></div></div>
-      <div className="row"><span className="sub">{session.user?.name || email}</span>{data.isAdmin && <Link className="btn secondary" href="/admin">แดชบอร์ดผู้ดูแล</Link>}<button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button></div>
+      <div className="row"><span className="sub">{session.user?.name || email}</span>{data.isAdmin && <Link className="btn secondary" href="/admin">Admin</Link>}<button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button></div>
     </header>
     {message && <div className="notice">{message}</div>}
     <section className="panel"><div className="row"><div><h2>ค้นหาเพื่อนร่วมห้อง</h2><div className="sub">เลือกบุคลากรที่ยังพร้อมจับคู่ แล้วส่งคำขอเพื่อรอการยืนยัน</div></div><button className="btn secondary" disabled={loading} onClick={refresh}>รีเฟรช</button></div>
-      <input className="field" style={{marginTop:16,maxWidth:420}} placeholder="ค้นหาชื่อหรือหน่วยงาน..." value={search} onChange={e=>setSearch(e.target.value)}/>
+      <input className="field" style={{marginTop:16,maxWidth:420}} placeholder="ค้นหาชื่อหรือฝ่าย..." value={search} onChange={e=>setSearch(e.target.value)}/>
       {loading && <p className="sub">กำลังดำเนินการ...</p>}
       <div className="grid" style={{marginTop:18}}>{filtered.map(p=><article className="person" key={p.email}>
         <Image className="avatar" src={p.photo || "/avatar.svg"} alt="" width={54} height={54} unoptimized />
-        <div style={{flex:1,minWidth:0}}><h3>{p.name}</h3><p>{p.position || "บุคลากร"} · {p.department || "ไม่ระบุหน่วยงาน"}</p><p>{p.gender || ""}</p></div>
+        <div style={{flex:1,minWidth:0}}><h3>{p.name}</h3><p>{p.position || "บุคลากร"} · {p.department || "ไม่ระบุฝ่าย"}</p><p>{p.gender || ""}</p></div>
         <button className="btn" disabled={busy || p.status !== "available"} onClick={()=>act("request",{toEmail:p.email})}>{p.status === "available" ? "ขอจับคู่" : "ไม่ว่าง"}</button>
       </article>)}</div>
       {!filtered.length && <div className="empty">ไม่พบรายชื่อที่ตรงกับการค้นหา</div>}
@@ -85,6 +85,6 @@ export default function Home() {
       <div className="panel"><h2>คำขอที่ส่งไป</h2>{data.outgoing.length ? data.outgoing.map(r=><div key={r.id} className="person" style={{marginTop:10}}><div><b>{r.toName}</b><p>{r.toEmail}</p><span className="status">รอการตอบรับ</span></div><button className="btn danger" disabled={busy} onClick={()=>act("cancel",{requestId:r.id})}>ยกเลิก</button></div>) : <div className="empty">ยังไม่มีคำขอที่รออยู่</div>}</div>
     </section>
     <section className="panel"><h2>คู่พักที่ยืนยันแล้ว</h2>{data.pairs.length ? <div className="grid">{data.pairs.map(p=><div className="person" key={p.id}><div><b>{p.member1Name} + {p.member2Name}</b><p>{p.member1Email} / {p.member2Email}</p><span className="status">จับคู่สำเร็จ</span></div></div>)}</div> : <div className="empty">ยังไม่มีคู่พักที่ยืนยันแล้ว</div>}</section>
-    <footer className="sub" style={{textAlign:"center",padding:20}}>LLLdo KU Roommate · สำหรับบุคลากร</footer>
+    <footer className="sub" style={{textAlign:"center",padding:20}}>LLLdo KU Roommate</footer>
   </main>;
 }

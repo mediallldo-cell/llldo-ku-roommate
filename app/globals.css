@@ -8,3 +8,15 @@ h1{font-size:27px;margin:0}h2{font-size:20px;margin:0 0 12px}.sub{color:var(--mu
 .btn{border:0;border-radius:12px;background:var(--green);color:white;padding:10px 16px;font-weight:500}.btn:disabled{opacity:.55;cursor:not-allowed}.btn.secondary{background:var(--mint);color:var(--green)}.btn.danger{background:#fff0ed;color:#b63b2d}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.status{font-size:12px;padding:5px 10px;border-radius:99px;background:var(--mint);color:var(--green)}.field{padding:11px 13px;border:1px solid var(--line);border-radius:11px;width:100%;background:white}.empty{text-align:center;padding:30px;color:var(--muted)}.notice{padding:12px 14px;border-radius:12px;background:#fff8df;color:#795d10;margin:12px 0}
 @media(max-width:600px){.top{align-items:flex-start}h1{font-size:22px}.panel{padding:17px}.shell{padding:18px 14px}}
+@media print{
+  @page{size:landscape;margin:12mm}
+  body *{visibility:hidden!important}
+  #print-report,#print-report *{visibility:visible!important}
+  #print-report{position:absolute;left:0;top:0;width:100%;margin:0;padding:0;color:#111;background:#fff}
+  #print-report h1{font-size:18pt}
+  #print-report h2{margin-top:16px;font-size:13pt}
+  #print-report p{font-size:9pt}
+  #print-report table{width:100%;border-collapse:collapse;font-size:8pt}
+  #print-report th,#print-report td{border:1px solid #555;padding:5px;text-align:left}
+  .no-print{display:none!important}
+}
