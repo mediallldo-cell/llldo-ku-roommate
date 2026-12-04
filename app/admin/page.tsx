@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState, type ChangeEvent, type FormEvent, type M
 import { signIn, signOut, useSession } from "next-auth/react";
 import ExcelJS from "exceljs";
 import { playUiSound } from "@/lib/ui-sound";
+import LoadingOverlay from "@/components/LoadingOverlay";
 
 type AdminStaff = {
   email: string;
@@ -156,6 +157,8 @@ export default function AdminPage() {
   }
 
   async function downloadExcel() {
+    setBusy(true);
+    try {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = session?.user?.email || "LLLdo KU Roommate";
     workbook.created = new Date();
@@ -217,10 +220,37 @@ export default function AdminPage() {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     });
     downloadFile(blob, "llldo-ku-roommate-report.xlsx");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "สร้างไฟล์ Excel ไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+    }
   }
 
   function printPdf() {
-    window.print();
+    setBusy(true);
+    window.setTimeout(() => {
+      try {
+        window.print();
+      } finally {
+        setBusy(false);
+      }
+    }, 80);
+  }
+
+  async function releasePair(pair: ConfirmedPair) {
+    if (!window.confirm(`ยืนยันยกเลิกคู่ ${pair.member1Name} และ ${pair.member2Name} หรือไม่? ทั้งสองคนจะสามารถเลือกคู่ใหม่ได้`)) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await requestApi<ApiResult>("adminReleasePair", { pairId: pair.id });
+      setMessage(result.message || "ยกเลิกคู่พักแล้ว");
+      await loadDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "ยกเลิกคู่พักไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function changeStaffStatus(staff: AdminStaff) {
@@ -267,14 +297,14 @@ export default function AdminPage() {
   }
 
   if (status === "loading" || (status === "authenticated" && loading)) {
-    return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><div className="panel">กำลังโหลดแดชบอร์ด...</div></main>;
+    return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><LoadingOverlay label="กำลังโหลดแดชบอร์ด..." /></main>;
   }
   if (!session) {
     return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><section className="panel" style={{ maxWidth: 520, margin: "12vh auto", textAlign: "center", padding: 40 }}>
       <h1>แดชบอร์ดผู้ดูแล</h1>
-      <p className="sub">กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแล</p>
-      <button className="btn" onClick={() => signIn("google")}>เข้าสู่ระบบด้วย Google</button>
-    </section></main>;
+      <p className="notice">สำหรับบุคลากร มก. เท่านั้น กรุณาใช้ Mail KU-Google (@ku.th)</p>
+      <button className="btn" onClick={() => { setBusy(true); void signIn("google"); }}>เข้าสู่ระบบด้วย Mail KU-Google</button>
+    </section>{busy && <LoadingOverlay label="กำลังเข้าสู่ระบบ..." />}</main>;
   }
 
   if (!dashboard) {
@@ -294,11 +324,11 @@ export default function AdminPage() {
 
   return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}>
     <header className="top">
-      <div className="brand"><div className="logo">KU</div><div><h1>แดชบอร์ดผู้ดูแล</h1><div className="sub">จัดการบุคลากรและภาพรวมระบบ</div></div></div>
+      <div className="brand"><div className="logo">KU</div><div><h1>แดชบอร์ดผู้ดูแล</h1><div className="sub">จัดการรายชื่อและข้อมูลการจับคู่</div></div></div>
       <div className="row">
         <Link className="btn secondary" href="/">กลับหน้าจับคู่</Link>
         <span className="sub">{session.user?.email}</span>
-        <button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button>
+        <button className="btn secondary" onClick={() => { setBusy(true); void signOut(); }}>ออกจากระบบ</button>
       </div>
     </header>
 
@@ -307,7 +337,6 @@ export default function AdminPage() {
     <div className="admin-layout">
       <aside className="admin-sidebar">
         <nav aria-label="เมนูผู้ดูแล">
-          <a className="admin-nav-link" href="#overview">ภาพรวม</a>
           <a className="admin-nav-link" href="#pair-preview">ทดลองเลือกคู่</a>
           <a className="admin-nav-link" href="#staff-form">เพิ่มบุคลากร</a>
           <a className="admin-nav-link" href="#staff-list">รายชื่อบุคลากร</a>
@@ -316,14 +345,6 @@ export default function AdminPage() {
         </nav>
       </aside>
       <div className="admin-content">
-    <section id="overview" className="grid" aria-label="ภาพรวมระบบ">
-      <article className="panel"><div className="sub">บุคลากรที่ใช้งาน</div><h2>{dashboard.stats.totalStaff}</h2></article>
-      <article className="panel"><div className="sub">บุคลากรที่ปิดใช้งาน</div><h2>{dashboard.stats.inactiveStaff}</h2></article>
-      <article className="panel"><div className="sub">รายชื่อที่ยังไม่เชื่อมบัญชี</div><h2>{dashboard.stats.incompleteStaff}</h2></article>
-      <article className="panel"><div className="sub">คำขอที่รอการตอบรับ</div><h2>{dashboard.stats.pendingRequests}</h2></article>
-      <article className="panel"><div className="sub">คู่พักที่ยืนยันแล้ว</div><h2>{dashboard.stats.activePairs}</h2></article>
-    </section>
-
     <section id="pair-preview" className="panel no-print">
       <div>
         <h2>ทดลองเลือกคู่</h2>
@@ -440,16 +461,20 @@ export default function AdminPage() {
       </div>
       {dashboard.confirmedPairs.length ? <div style={{ overflowX: "auto", marginTop: 16 }}>
         <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-          <thead><tr>{["ฝ่าย", "บุคลากรคนที่ 1", "อีเมล", "บุคลากรคนที่ 2", "อีเมล", "วันที่ยืนยัน"].map((heading) =>
+          <thead><tr>{["ฝ่ายคนที่ 1", "บุคลากรคนที่ 1", "อีเมล", "ฝ่ายคนที่ 2", "บุคลากรคนที่ 2", "อีเมล", "วันที่ยืนยัน", "จัดการ"].map((heading) =>
             <th key={heading} style={{ padding: 10, borderBottom: "1px solid var(--line)", whiteSpace: "nowrap" }}>{heading}</th>
           )}</tr></thead>
           <tbody>{dashboard.confirmedPairs.map((pair) => <tr key={pair.id}>
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Department || "—"}</td>
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Name}</td>
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Email}</td>
+            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member2Department || "—"}</td>
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member2Name}</td>
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member2Email}</td>
             <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.createdAt || "—"}</td>
+            <td className="no-print" style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>
+              <button className="btn danger" disabled={busy} onClick={() => void releasePair(pair)}>ยกเลิกคู่</button>
+            </td>
           </tr>)}</tbody>
         </table>
       </div> : <div className="empty">ยังไม่มีบุคลากรที่ยืนยันการจับคู่</div>}
@@ -481,6 +506,7 @@ export default function AdminPage() {
     </section>
       </div>
     </div>
+    {(busy || importing) && <LoadingOverlay label={importing ? "กำลังนำเข้ารายชื่อ..." : "กำลังบันทึกข้อมูล..."} />}
   </main>;
 }
 
@@ -488,6 +514,7 @@ function requestStatusLabel(status: string) {
   const labels: Record<string, string> = {
     pending: "รอตอบรับ",
     accepted: "ยืนยันแล้ว",
+    pair_cancelled: "ยกเลิกคู่แล้ว",
     rejected: "ปฏิเสธ",
     cancelled: "ยกเลิก"
   };

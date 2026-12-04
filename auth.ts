@@ -7,7 +7,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     async signIn({ profile }) {
       const email = profile?.email?.trim().toLowerCase();
-      if (!email) return false;
+      if (!email || !email.endsWith("@ku.th")) return false;
 
       const allowedEmails = process.env.ALLOWED_EMAILS;
       if (allowedEmails !== undefined) {

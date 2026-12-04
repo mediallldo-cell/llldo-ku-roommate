@@ -200,6 +200,7 @@ export async function POST(request: Request) {
       bootstrap: { action: "snapshot" },
       request: { action: "requestPair", fields: { targetRosterId: body.rosterId } },
       accept: { action: "respondRequest", fields: { requestId: body.requestId, decision: "accept" } },
+      releasePair: { action: "releasePair", fields: { pairId: body.pairId } },
       selectSelf: { action: "selectSelf", fields: { rosterId: body.rosterId } },
       reject: { action: "respondRequest", fields: { requestId: body.requestId, decision: "reject" } },
       cancel: { action: "cancelRequest", fields: { requestId: body.requestId } },
@@ -207,6 +208,7 @@ export async function POST(request: Request) {
       adminDashboard: { action: "adminDashboard" },
       adminSetStaffStatus: { action: "setStaffStatus", fields: { email: body.email, active: body.active } },
       adminDeleteStaff: { action: "deleteStaff", fields: { rosterId: body.rosterId } },
+      adminReleasePair: { action: "releasePairAdmin", fields: { pairId: body.pairId } },
       adminImportSeminarRoster: { action: "importSeminarRoster" }
     };
     const mapped = actions[requestedAction];

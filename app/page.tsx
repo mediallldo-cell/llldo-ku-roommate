@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type ChangeEvent, type MouseEvent } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { playUiSound } from "@/lib/ui-sound";
+import LoadingOverlay from "@/components/LoadingOverlay";
 
 type Staff = { email: string; name: string; department?: string; position?: string; photo?: string; status?: string };
 type RequestItem = { id: string; fromEmail: string; fromName: string; toEmail: string; toName: string; status: string; createdAt?: string };
@@ -49,7 +50,12 @@ export default function Home() {
   }, [api, email]);
   async function act(action: string, payload: Record<string, unknown> = {}): Promise<boolean> {
     setBusy(true); setMessage("");
-    try { const result = await api(action, payload); setMessage(result.message || "ดำเนินการเรียบร้อย"); await refresh(); return true; }
+    try {
+      const result = await api(action, payload);
+      setMessage(result.message || "ดำเนินการเรียบร้อย");
+      setData(await api("bootstrap"));
+      return true;
+    }
     catch (e) { setMessage(e instanceof Error ? e.message : "ดำเนินการไม่สำเร็จ"); return false; }
     finally { setBusy(false); }
   }
@@ -73,6 +79,18 @@ export default function Home() {
       setPartnerDepartment("");
     }
   }
+  async function releasePair(pairId: string) {
+    if (!window.confirm("ยืนยันเปลี่ยนคู่หรือไม่? คู่ปัจจุบันจะสิ้นสุด และทั้งสองคนสามารถเลือกคู่ใหม่ได้")) return;
+    await act("releasePair", { pairId });
+  }
+  async function beginSignIn() {
+    setBusy(true);
+    await signIn("google");
+  }
+  async function beginSignOut() {
+    setBusy(true);
+    await signOut();
+  }
   useEffect(() => {
     if (!email) return;
     let active = true;
@@ -90,16 +108,16 @@ export default function Home() {
     return () => { active = false; };
   }, [api, email]);
 
-  if (status === "loading") return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><div className="panel">กำลังตรวจสอบบัญชี...</div></main>;
+  if (status === "loading") return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><LoadingOverlay label="กำลังตรวจสอบบัญชี..." /></main>;
   if (!session) return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}><section className="panel" style={{maxWidth:520,margin:"12vh auto",textAlign:"center",padding:40}}>
     <div className="logo" style={{margin:"0 auto 18px"}}>KU</div><h1>LLLdo KU Roommate</h1>
     <p className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</p>
-    <p style={{margin:"28px 0"}}>เข้าสู่ระบบด้วยบัญชี Google ที่ได้รับอนุญาต</p>
+    <p className="notice" style={{margin:"22px 0"}}>สำหรับบุคลากร มก. เท่านั้น กรุณาใช้ Mail KU-Google (@ku.th)</p>
     <div className="row" style={{justifyContent:"center"}}>
-      <button className="btn" onClick={() => signIn("google")}>เข้าสู่ระบบด้วย Google</button>
+      <button className="btn" onClick={() => void beginSignIn()}>เข้าสู่ระบบด้วย Mail KU-Google</button>
       <Link className="btn secondary" href="/admin">Admin</Link>
     </div>
-  </section></main>;
+  </section>{busy && <LoadingOverlay label="กำลังเข้าสู่ระบบ..." />}</main>;
 
   const availableRoster = data.roster.filter(person => !person.claimed);
   const selfDepartments = [...new Set(availableRoster.map(person => person.department))].sort((a, b) => a.localeCompare(b, "th"));
@@ -111,9 +129,10 @@ export default function Home() {
   const selectedPartner = availablePartners.find(person => person.rosterId === selectedPartnerRosterId);
   return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}>
     <header id="home" className="top"><div className="brand"><div className="logo">KU</div><div><h1>LLLdo KU Roommate</h1><div className="sub">ระบบจับคู่เพื่อนร่วมห้องพัก</div></div></div>
-      <div className="row"><span className="sub">{session.user?.name || email}</span>{data.isAdmin && <Link className="btn secondary" href="/admin">Admin</Link>}<button className="btn secondary" onClick={() => signOut()}>ออกจากระบบ</button></div>
+      <div className="row"><span className="sub">{session.user?.name || email}</span>{data.isAdmin && <Link className="btn secondary" href="/admin">Admin</Link>}<button className="btn secondary" onClick={() => void beginSignOut()}>ออกจากระบบ</button></div>
     </header>
     {message && <div className="notice">{message}</div>}
+    <p className="notice">ระบบนี้สำหรับบุคลากร มก. เท่านั้น กรุณาใช้ Mail KU-Google (@ku.th)</p>
     {!data.registered && <section className="panel">
       <h2>ขั้นตอนที่ 1 — เลือกชื่อของคุณ</h2>
       {data.profileLinked
@@ -179,8 +198,16 @@ export default function Home() {
         </div>
       </article>)}
       {!loading && data.pairs.length > 0 && <div className="grid" style={{marginTop:14}}>
-        {data.pairs.map(pair => <article className="person" key={pair.id}>
-          <div><b>{pair.member1Name} + {pair.member2Name}</b><p>{pair.member1Email} / {pair.member2Email}</p><span className="status">จับคู่สำเร็จ</span></div>
+        {data.pairs.map(pair => <article className="matched-hero" key={pair.id}>
+          <div className="matched-title"><span className="matched-mark" aria-hidden="true">♥</span><div><h2 style={{marginBottom:4}}>จับคู่สำเร็จ</h2><span className="sub">ขอแสดงความยินดี คุณมีเพื่อนร่วมห้องแล้ว</span></div></div>
+          <div className="matched-members">
+            <div className="matched-member"><span className="status">บุคลากรคนที่ 1</span><strong>{pair.member1Name}</strong><span className="sub">{pair.member1Email}</span></div>
+            <span className="matched-heart" aria-hidden="true">♥</span>
+            <div className="matched-member"><span className="status">บุคลากรคนที่ 2</span><strong>{pair.member2Name}</strong><span className="sub">{pair.member2Email}</span></div>
+          </div>
+          <div className="row" style={{justifyContent:"flex-end",marginTop:18}}>
+            <button className="btn secondary" disabled={busy} onClick={() => void releasePair(pair.id)}>เปลี่ยนคู่</button>
+          </div>
         </article>)}
       </div>}
       {!loading && !data.incoming.length && !data.pairs.length && data.outgoing.length > 0 && data.outgoing.map(request => <article key={request.id} className="person" style={{marginTop:14}}>
@@ -221,5 +248,6 @@ export default function Home() {
     </section>}
 
     <footer className="sub" style={{textAlign:"center",padding:20}}>LLLdo KU Roommate</footer>
+    {loading && <LoadingOverlay label="กำลังดำเนินการ..." />}
   </main>;
 }

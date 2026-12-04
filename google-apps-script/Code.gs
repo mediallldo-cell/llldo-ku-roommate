@@ -6,15 +6,15 @@
 const SHEETS = { STAFF: "Staff", REQUESTS: "Requests", PAIRS: "Pairs", AUDIT: "AuditLog" };
 const HEADERS = {
   Staff: ["email","name","gender","department","position","photoUrl","active","createdAt","updatedAt","rosterId","sourceId"],
-  Requests: ["id","requesterEmail","targetEmail","status","createdAt","updatedAt","targetRosterId"],
-  Pairs: ["id","memberEmails","memberNames","status","createdAt"],
+  Requests: ["id","requesterEmail","targetEmail","status","createdAt","updatedAt","targetRosterId","pairId"],
+  Pairs: ["id","memberEmails","memberNames","status","createdAt","requestId","endedAt","endedBy"],
   AuditLog: ["id","actorEmail","action","details","createdAt"]
 };
 
 function doGet() {
   try {
     const ss = getSpreadsheet_();
-    return json_({ ok: true, service: "LLLdo KU Roommate API", version: "1.3.0", spreadsheet: ss.getName() });
+    return json_({ ok: true, service: "LLLdo KU Roommate API", version: "1.4.0", spreadsheet: ss.getName() });
   } catch (err) {
     return json_({ ok: false, error: err.message || String(err) });
   }
@@ -57,6 +57,21 @@ function doPost(e) {
       lock.waitLock(20000);
       try {
         result = deleteStaff_(actor, String(body.rosterId || ""));
+      } finally {
+        lock.releaseLock();
+      }
+    } else if (action === "releasePairAdmin") {
+      requireAdmin_(actor);
+      lock.waitLock(20000);
+      try {
+        result = releasePair_(actor, String(body.pairId || ""), true);
+      } finally {
+        lock.releaseLock();
+      }
+    } else if (action === "releasePair") {
+      lock.waitLock(20000);
+      try {
+        result = releasePair_(actor, String(body.pairId || ""), false);
       } finally {
         lock.releaseLock();
       }
@@ -431,20 +446,24 @@ function respondRequest_(actor, requestId, decision) {
 
   const now = new Date();
   const requester = staff.find(s => String(s.email).toLowerCase() === requesterEmail);
+  const pairId = decision === "accept" ? Utilities.getUuid() : "";
   updateById_(SHEETS.REQUESTS, "id", requestId, {
     status: decision === "accept" ? "accepted" : "rejected",
     targetEmail: actor,
+    pairId,
     updatedAt: now
   });
 
   if (decision === "accept") {
-    const pairId = Utilities.getUuid();
     append_(SHEETS.PAIRS, [
       pairId,
       JSON.stringify([requesterEmail, actor]),
       JSON.stringify([requester ? requester.name : requesterEmail, target ? target.name : actor]),
       "active",
-      now
+      now,
+      requestId,
+      "",
+      ""
     ]);
     audit_(actor, "ACCEPT_PAIR", { requestId, pairId });
     const html = mailHtml_("ยืนยันการจับคู่สำเร็จ",
@@ -457,6 +476,39 @@ function respondRequest_(actor, requestId, decision) {
       mailHtml_("คำขอจับคู่ไม่ได้รับการยืนยัน", "<p>คำขอจับคู่ของคุณไม่ได้รับการยืนยัน คุณสามารถกลับไปเลือกบุคลากรท่านอื่นได้</p>", "#b65a55"));
   }
   return { message: decision === "accept" ? "ยืนยันการจับคู่สำเร็จ" : "ยกเลิกคำขอแล้ว" };
+}
+
+function releasePair_(actor, pairId, isAdminAction) {
+  if (!pairId) throw new Error("ไม่พบรหัสคู่พัก");
+  const pair = readObjects_(SHEETS.PAIRS).find(item =>
+    String(item.id) === pairId && item.status === "active");
+  if (!pair) throw new Error("ไม่พบคู่พักที่กำลังใช้งาน");
+  const emails = parseEmails_(pair.memberEmails);
+  if (!isAdminAction && !emails.includes(actor)) throw new Error("คุณไม่มีสิทธิ์เปลี่ยนแปลงคู่นี้");
+
+  updateById_(SHEETS.PAIRS, "id", pairId, {
+    status: "cancelled",
+    endedAt: new Date(),
+    endedBy: actor
+  });
+
+  let requestId = String(pair.requestId || "");
+  const requests = readObjects_(SHEETS.REQUESTS);
+  let request = requestId ? requests.find(item => String(item.id) === requestId) : null;
+  if (!request) {
+    request = requests.filter(item =>
+      item.status === "accepted" &&
+      emails.includes(String(item.requesterEmail || "").toLowerCase()) &&
+      emails.includes(String(item.targetEmail || "").toLowerCase())
+    ).pop();
+  }
+  if (request) {
+    requestId = String(request.id);
+    updateById_(SHEETS.REQUESTS, "id", requestId, { status: "pair_cancelled" });
+  }
+
+  audit_(actor, isAdminAction ? "ADMIN_RELEASE_PAIR" : "RELEASE_PAIR", { pairId, requestId });
+  return { message: "ยกเลิกคู่พักแล้ว ทั้งสองคนสามารถเลือกคู่ใหม่ได้" };
 }
 
 function cancelRequest_(actor, requestId) {
