@@ -7,7 +7,7 @@ const SHEETS = { STAFF: "Staff", REQUESTS: "Requests", PAIRS: "Pairs", AUDIT: "A
 const HEADERS = {
   Staff: ["email","name","gender","department","position","photoUrl","active","createdAt","updatedAt","rosterId","sourceId"],
   Requests: ["id","requesterEmail","targetEmail","status","createdAt","updatedAt","targetRosterId","pairId"],
-  Pairs: ["id","memberEmails","memberNames","status","createdAt","requestId","endedAt","endedBy"],
+  Pairs: ["id","memberEmails","memberNames","status","createdAt","requestId","endedAt","endedBy","memberRosterIds"],
   AuditLog: ["id","actorEmail","action","details","createdAt"]
 };
 
@@ -65,6 +65,14 @@ function doPost(e) {
       lock.waitLock(20000);
       try {
         result = releasePair_(actor, String(body.pairId || ""), true);
+      } finally {
+        lock.releaseLock();
+      }
+    } else if (action === "adminPairStaff") {
+      requireAdmin_(actor);
+      lock.waitLock(20000);
+      try {
+        result = adminPairStaff_(actor, String(body.member1RosterId || ""), String(body.member2RosterId || ""));
       } finally {
         lock.releaseLock();
       }
@@ -150,16 +158,19 @@ function snapshot_(actor) {
   const pairs = readObjects_(SHEETS.PAIRS).filter(p => p.status === "active");
   const busyEmails = new Set();
   const busyRosterIds = new Set();
-  pairs.forEach(p => parseEmails_(p.memberEmails).forEach(email => busyEmails.add(email)));
-  requests.filter(r => r.status === "pending").forEach(r => {
-    if (r.requesterEmail) busyEmails.add(String(r.requesterEmail).toLowerCase());
-    if (r.targetEmail) busyEmails.add(String(r.targetEmail).toLowerCase());
-    if (r.targetRosterId) busyRosterIds.add(String(r.targetRosterId));
+  pairs.forEach(p => {
+    parseEmails_(p.memberEmails).forEach(email => busyEmails.add(email));
+    parseRosterIds_(p.memberRosterIds).forEach(rosterId => busyRosterIds.add(rosterId));
   });
   allStaff.forEach(s => {
     if (busyEmails.has(String(s.email || "").trim().toLowerCase()) && s.rosterId) {
       busyRosterIds.add(String(s.rosterId));
     }
+  });
+  requests.filter(r => r.status === "pending").forEach(r => {
+    if (r.requesterEmail) busyEmails.add(String(r.requesterEmail).toLowerCase());
+    if (r.targetEmail) busyEmails.add(String(r.targetEmail).toLowerCase());
+    if (r.targetRosterId) busyRosterIds.add(String(r.targetRosterId));
   });
   const roster = allStaff.filter(s => s.sourceId && s.name && s.department).map(s => ({
     rosterId: s.rosterId || "",
@@ -197,12 +208,24 @@ function snapshot_(actor) {
       targetName: rosterTarget ? rosterTarget.name : nameFor_(allStaff, r.targetEmail)
     };
   };
-  const pairRow = pairs.find(p => parseEmails_(p.memberEmails).includes(actor));
-  const pair = pairRow ? {
-    id: pairRow.id,
-    memberEmails: parseEmails_(pairRow.memberEmails),
-    memberNames: parseStringArray_(pairRow.memberNames)
-  } : null;
+  const pairRow = pairs.find(p =>
+    parseEmails_(p.memberEmails).includes(actor) ||
+    (me.rosterId && parseRosterIds_(p.memberRosterIds).includes(String(me.rosterId))));
+  const pair = pairRow ? (() => {
+    const emails = parseStringArray_(pairRow.memberEmails).map(email => String(email).trim().toLowerCase());
+    const names = parseStringArray_(pairRow.memberNames);
+    const rosterIds = parseRosterIds_(pairRow.memberRosterIds);
+    const members = [0, 1].map(index => allStaff.find(staff =>
+      (rosterIds[index] && String(staff.rosterId || "") === rosterIds[index]) ||
+      (emails[index] && String(staff.email || "").trim().toLowerCase() === emails[index])
+    ));
+    return {
+      id: pairRow.id,
+      memberEmails: [0, 1].map(index => members[index] ? String(members[index].email || "").trim().toLowerCase() : emails[index] || ""),
+      memberNames: [0, 1].map(index => members[index] ? members[index].name : names[index] || emails[index] || ""),
+      memberRosterIds: rosterIds
+    };
+  })() : null;
   return {
     me: publicStaff_(me),
     profileLinked: true,
@@ -271,17 +294,20 @@ function adminDashboard_() {
       };
     }),
     confirmedPairs: pairs.map(p => {
-      const emails = parseEmails_(p.memberEmails);
-      const first = staffByEmail.get(emails[0]) || {};
-      const second = staffByEmail.get(emails[1]) || {};
+      const emails = parseStringArray_(p.memberEmails).map(email => String(email).trim().toLowerCase());
+      const rosterIds = parseRosterIds_(p.memberRosterIds);
+      const first = staff.find(s => rosterIds[0] && String(s.rosterId || "") === rosterIds[0]) ||
+        staffByEmail.get(emails[0]) || {};
+      const second = staff.find(s => rosterIds[1] && String(s.rosterId || "") === rosterIds[1]) ||
+        staffByEmail.get(emails[1]) || {};
       const names = parseStringArray_(p.memberNames);
       return {
         id: p.id,
-        member1Email: emails[0] || "",
-        member1Name: names[0] || first.name || emails[0] || "",
+        member1Email: first.email || emails[0] || "",
+        member1Name: first.name || names[0] || emails[0] || "",
         member1Department: first.department || "",
-        member2Email: emails[1] || "",
-        member2Name: names[1] || second.name || emails[1] || "",
+        member2Email: second.email || emails[1] || "",
+        member2Name: second.name || names[1] || emails[1] || "",
         member2Department: second.department || "",
         createdAt: p.createdAt
       };
@@ -385,8 +411,10 @@ function deleteStaff_(actor, rosterId) {
       .some(value => String(value || "").trim().toLowerCase() === email))
   );
   const deletedPairs = email
-    ? deleteRowsWhere_(SHEETS.PAIRS, pair => parseEmails_(pair.memberEmails).includes(email))
-    : 0;
+    ? deleteRowsWhere_(SHEETS.PAIRS, pair =>
+      parseEmails_(pair.memberEmails).includes(email) ||
+      parseRosterIds_(pair.memberRosterIds).includes(rosterId))
+    : deleteRowsWhere_(SHEETS.PAIRS, pair => parseRosterIds_(pair.memberRosterIds).includes(rosterId));
   const deletedStaff = deleteRowsWhere_(SHEETS.STAFF, staff =>
     String(staff.rosterId || "") === rosterId);
   if (!deletedStaff) throw new Error("ลบรายชื่อไม่สำเร็จ");
@@ -395,6 +423,40 @@ function deleteStaff_(actor, rosterId) {
   return {
     message: `ลบ ${target.name} แล้ว พร้อมลบคำขอ ${deletedRequests} รายการและคู่พักที่เกี่ยวข้อง ${deletedPairs} คู่`
   };
+}
+
+function adminPairStaff_(actor, member1RosterId, member2RosterId) {
+  if (!member1RosterId || !member2RosterId || member1RosterId === member2RosterId) {
+    throw new Error("กรุณาเลือกบุคลากร 2 คนที่แตกต่างกัน");
+  }
+  const staff = readObjects_(SHEETS.STAFF);
+  const first = staff.find(person => String(person.rosterId || "") === member1RosterId);
+  const second = staff.find(person => String(person.rosterId || "") === member2RosterId);
+  if (!first || !second || !first.name || !second.name) {
+    throw new Error("ไม่พบรายชื่อที่เลือก กรุณารีเฟรชหน้า");
+  }
+  const firstEmail = String(first.email || "").trim().toLowerCase();
+  const secondEmail = String(second.email || "").trim().toLowerCase();
+  if (isBusy_(firstEmail) || isBusy_(secondEmail) ||
+    isRosterBusy_(member1RosterId) || isRosterBusy_(member2RosterId) ||
+    isRosterInPair_(member1RosterId) || isRosterInPair_(member2RosterId)) {
+    throw new Error("บุคลากรอย่างน้อยหนึ่งคนมีคำขอหรือคู่พักอยู่แล้ว");
+  }
+
+  const pairId = Utilities.getUuid();
+  append_(SHEETS.PAIRS, [
+    pairId,
+    JSON.stringify([firstEmail, secondEmail]),
+    JSON.stringify([first.name, second.name]),
+    "active",
+    new Date(),
+    "",
+    "",
+    "",
+    JSON.stringify([member1RosterId, member2RosterId])
+  ]);
+  audit_(actor, "ADMIN_CREATE_PAIR", { pairId, member1RosterId, member2RosterId });
+  return { message: `จับคู่ ${first.name} และ ${second.name} เรียบร้อยแล้ว` };
 }
 
 function requestPair_(actor, targetRosterId) {
@@ -440,12 +502,16 @@ function respondRequest_(actor, requestId, decision) {
   if (row.status !== "pending") throw new Error("คำขอนี้ได้รับการดำเนินการไปแล้ว");
 
   const requesterEmail = String(row.requesterEmail).toLowerCase();
-  if (decision === "accept" && (isInPair_(actor) || isInPair_(requesterEmail))) {
+  const requester = staff.find(s => String(s.email).toLowerCase() === requesterEmail);
+  if (decision === "accept" && (
+    isInPair_(actor) || isInPair_(requesterEmail) ||
+    isRosterInPair_(target.rosterId) ||
+    (requester && isRosterInPair_(requester.rosterId))
+  )) {
     throw new Error("ไม่สามารถยืนยันได้ เนื่องจากมีการจับคู่ไปแล้ว");
   }
 
   const now = new Date();
-  const requester = staff.find(s => String(s.email).toLowerCase() === requesterEmail);
   const pairId = decision === "accept" ? Utilities.getUuid() : "";
   updateById_(SHEETS.REQUESTS, "id", requestId, {
     status: decision === "accept" ? "accepted" : "rejected",
@@ -463,7 +529,8 @@ function respondRequest_(actor, requestId, decision) {
       now,
       requestId,
       "",
-      ""
+      "",
+      JSON.stringify([requester ? requester.rosterId : "", target.rosterId].filter(Boolean))
     ]);
     audit_(actor, "ACCEPT_PAIR", { requestId, pairId });
     const html = mailHtml_("ยืนยันการจับคู่สำเร็จ",
@@ -484,7 +551,13 @@ function releasePair_(actor, pairId, isAdminAction) {
     String(item.id) === pairId && item.status === "active");
   if (!pair) throw new Error("ไม่พบคู่พักที่กำลังใช้งาน");
   const emails = parseEmails_(pair.memberEmails);
-  if (!isAdminAction && !emails.includes(actor)) throw new Error("คุณไม่มีสิทธิ์เปลี่ยนแปลงคู่นี้");
+  const memberRosterIds = parseRosterIds_(pair.memberRosterIds);
+  const actorStaff = readObjects_(SHEETS.STAFF).find(person =>
+    String(person.email || "").trim().toLowerCase() === actor);
+  if (!isAdminAction && !emails.includes(actor) &&
+    !(actorStaff && memberRosterIds.includes(String(actorStaff.rosterId || "")))) {
+    throw new Error("คุณไม่มีสิทธิ์เปลี่ยนแปลงคู่นี้");
+  }
 
   updateById_(SHEETS.PAIRS, "id", pairId, {
     status: "cancelled",
@@ -526,9 +599,7 @@ function addStaff_(form, photoBase64, mimeType, actor) {
   const email = String(form.email || "").trim().toLowerCase();
   const rosterId = String(form.rosterId || "").trim();
   const name = String(form.name || "").trim();
-  if (!email || !name) {
-    throw new Error("กรุณากรอกอีเมลและชื่อให้ครบถ้วน");
-  }
+  if (!name) throw new Error("กรุณากรอกชื่อบุคลากร");
   let photoUrl = "";
   if (photoBase64) {
     const folderId = PropertiesService.getScriptProperties().getProperty("PHOTO_FOLDER_ID");
@@ -544,7 +615,8 @@ function addStaff_(form, photoBase64, mimeType, actor) {
     ? String(s.rosterId || "") === rosterId
     : String(s.email).toLowerCase() === email
   );
-  if (allStaff.some(s => String(s.email || "").trim().toLowerCase() === email &&
+  if (!email && !existing) throw new Error("กรุณาระบุอีเมลเมื่อเพิ่มรายชื่อใหม่");
+  if (email && allStaff.some(s => String(s.email || "").trim().toLowerCase() === email &&
     String(s.rosterId || "") !== String(existing ? existing.rosterId : ""))) {
     throw new Error("อีเมลนี้ถูกใช้กับบุคลากรคนอื่นแล้ว");
   }
@@ -554,7 +626,7 @@ function addStaff_(form, photoBase64, mimeType, actor) {
     department: String(form.department || ""),
     position: String(form.position || ""),
     photoUrl: photoUrl || (existing ? existing.photoUrl : ""),
-    active: true,
+    active: email ? true : existing ? existing.active : false,
     createdAt: existing ? existing.createdAt : now,
     updatedAt: now,
     rosterId: existing ? existing.rosterId : Utilities.getUuid(),
@@ -568,8 +640,10 @@ function addStaff_(form, photoBase64, mimeType, actor) {
 
 function isBusy_(email) {
   const normalized = String(email).toLowerCase();
+  if (!normalized) return false;
   if (isInPair_(normalized)) return true;
   const person = readObjects_(SHEETS.STAFF).find(s => String(s.email || "").trim().toLowerCase() === normalized);
+  if (person && isRosterInPair_(String(person.rosterId || ""))) return true;
   return readObjects_(SHEETS.REQUESTS).some(r => r.status === "pending" && (
     [r.requesterEmail,r.targetEmail].some(v => String(v || "").toLowerCase() === normalized) ||
     (person && person.rosterId && String(r.targetRosterId || "") === String(person.rosterId))
@@ -581,6 +655,10 @@ function isRosterBusy_(rosterId) {
 }
 function isInPair_(email) {
   return readObjects_(SHEETS.PAIRS).some(p => p.status === "active" && parseEmails_(p.memberEmails).includes(String(email).toLowerCase()));
+}
+function isRosterInPair_(rosterId) {
+  return Boolean(rosterId) && readObjects_(SHEETS.PAIRS).some(p =>
+    p.status === "active" && parseRosterIds_(p.memberRosterIds).includes(String(rosterId)));
 }
 function isAdmin_(email) {
   return (PropertiesService.getScriptProperties().getProperty("ADMIN_EMAILS") || "")
@@ -604,7 +682,11 @@ function nameFor_(staff,email) {
   return s ? s.name : email;
 }
 function parseEmails_(v) {
-  try { const x = JSON.parse(v || "[]"); return Array.isArray(x) ? x.map(e => String(e).toLowerCase()) : []; }
+  try { const x = JSON.parse(v || "[]"); return Array.isArray(x) ? x.map(e => String(e).trim().toLowerCase()).filter(Boolean) : []; }
+  catch (_) { return []; }
+}
+function parseRosterIds_(v) {
+  try { const x = JSON.parse(v || "[]"); return Array.isArray(x) ? x.map(String).filter(Boolean) : []; }
   catch (_) { return []; }
 }
 function parseStringArray_(v) {

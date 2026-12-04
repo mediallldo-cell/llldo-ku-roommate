@@ -199,11 +199,11 @@ export default function Home() {
       </article>)}
       {!loading && data.pairs.length > 0 && <div className="grid" style={{marginTop:14}}>
         {data.pairs.map(pair => <article className="matched-hero" key={pair.id}>
-          <div className="matched-title"><span className="matched-mark" aria-hidden="true">♥</span><div><h2 style={{marginBottom:4}}>จับคู่สำเร็จ</h2><span className="sub">ขอแสดงความยินดี คุณมีเพื่อนร่วมห้องแล้ว</span></div></div>
+          <div className="matched-title"><span className="matched-mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="10" r="4"/><circle cx="22" cy="11" r="3"/><path d="M3 26v-2a8 8 0 0 1 16 0v2M19 19a6 6 0 0 1 10 5v2"/></svg></span><div><h2 style={{marginBottom:4}}>จับคู่สำเร็จ</h2><span className="sub">ขอแสดงความยินดี คุณมีเพื่อนร่วมห้องแล้ว</span></div></div>
           <div className="matched-members">
-            <div className="matched-member"><span className="status">บุคลากรคนที่ 1</span><strong>{pair.member1Name}</strong><span className="sub">{pair.member1Email}</span></div>
-            <span className="matched-heart" aria-hidden="true">♥</span>
-            <div className="matched-member"><span className="status">บุคลากรคนที่ 2</span><strong>{pair.member2Name}</strong><span className="sub">{pair.member2Email}</span></div>
+            <div className="matched-member"><span className="status">บุคลากรคนที่ 1</span><strong>{pair.member1Name}</strong><span className="sub">{pair.member1Email || "ยังไม่เชื่อมบัญชีอีเมล"}</span></div>
+            <span className="matched-connector" aria-hidden="true">↔</span>
+            <div className="matched-member"><span className="status">บุคลากรคนที่ 2</span><strong>{pair.member2Name}</strong><span className="sub">{pair.member2Email || "ยังไม่เชื่อมบัญชีอีเมล"}</span></div>
           </div>
           <div className="row" style={{justifyContent:"flex-end",marginTop:18}}>
             <button className="btn secondary" disabled={busy} onClick={() => void releasePair(pair.id)}>เปลี่ยนคู่</button>

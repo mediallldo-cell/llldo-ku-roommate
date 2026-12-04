@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useState, type ChangeEvent, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent, type MouseEvent } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import ExcelJS from "exceljs";
 import { playUiSound } from "@/lib/ui-sound";
@@ -18,17 +18,6 @@ type AdminStaff = {
 };
 
 type ApiResult = { error?: string; message?: string };
-type PairRequest = {
-  id: string;
-  requesterEmail: string;
-  requesterName: string;
-  requesterDepartment: string;
-  targetEmail: string;
-  targetName: string;
-  targetDepartment: string;
-  status: string;
-  createdAt?: string;
-};
 type ConfirmedPair = {
   id: string;
   member1Email: string;
@@ -42,15 +31,7 @@ type ConfirmedPair = {
 type DashboardData = ApiResult & {
   isAdmin: boolean;
   staff: AdminStaff[];
-  requests: PairRequest[];
   confirmedPairs: ConfirmedPair[];
-  stats: {
-    totalStaff: number;
-    inactiveStaff: number;
-    incompleteStaff: number;
-    pendingRequests: number;
-    activePairs: number;
-  };
 };
 
 async function requestApi<T extends ApiResult>(action: string, payload: Record<string, unknown> = {}) {
@@ -70,7 +51,7 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [search, setSearch] = useState("");
+  const [selectedStaffId, setSelectedStaffId] = useState("");
   const [editingEmail, setEditingEmail] = useState("");
   const [name, setName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
@@ -78,9 +59,8 @@ export default function AdminPage() {
   const [position, setPosition] = useState("");
   const [editingRosterId, setEditingRosterId] = useState("");
   const [importing, setImporting] = useState(false);
-  const [previewRequesterId, setPreviewRequesterId] = useState("");
-  const [previewPartnerId, setPreviewPartnerId] = useState("");
-  const [showPairPreview, setShowPairPreview] = useState(false);
+  const [adminPairMember1Id, setAdminPairMember1Id] = useState("");
+  const [adminPairMember2Id, setAdminPairMember2Id] = useState("");
 
   function handleButtonSound(event: MouseEvent<HTMLElement>) {
     if (event.target instanceof Element && event.target.closest("button, a.btn, a.admin-nav-link")) playUiSound();
@@ -115,12 +95,28 @@ export default function AdminPage() {
   }, [status]);
 
   function resetForm() {
+    setSelectedStaffId("");
     setEditingRosterId("");
     setEditingEmail("");
     setName("");
     setStaffEmail("");
     setDepartment("");
     setPosition("");
+  }
+
+  function selectStaff(staffId: string) {
+    setSelectedStaffId(staffId);
+    const staff = dashboard?.staff.find((person) => person.rosterId === staffId);
+    if (!staff) {
+      resetForm();
+      return;
+    }
+    setEditingRosterId(staff.rosterId);
+    setEditingEmail(staff.email);
+    setStaffEmail(staff.email);
+    setName(staff.name);
+    setDepartment(staff.department || "");
+    setPosition(staff.position || "");
   }
 
   async function saveStaff(event: FormEvent<HTMLFormElement>) {
@@ -159,67 +155,30 @@ export default function AdminPage() {
   async function downloadExcel() {
     setBusy(true);
     try {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = session?.user?.email || "LLLdo KU Roommate";
-    workbook.created = new Date();
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = session?.user?.email || "LLLdo KU Roommate";
+      workbook.created = new Date();
+      const pairSheet = workbook.addWorksheet("คู่พักที่ยืนยันแล้ว");
+      pairSheet.columns = [
+        { header: "ฝ่ายบุคลากร 1", key: "member1Department", width: 34 },
+        { header: "ชื่อบุคลากร 1", key: "member1Name", width: 30 },
+        { header: "อีเมลบุคลากร 1", key: "member1Email", width: 34 },
+        { header: "ฝ่ายบุคลากร 2", key: "member2Department", width: 34 },
+        { header: "ชื่อบุคลากร 2", key: "member2Name", width: 30 },
+        { header: "อีเมลบุคลากร 2", key: "member2Email", width: 34 },
+        { header: "วันที่ยืนยัน", key: "createdAt", width: 24 }
+      ];
+      pairSheet.addRows([...dashboard!.confirmedPairs]
+        .sort((a, b) => a.member1Department.localeCompare(b.member1Department, "th"))
+        .map((pair) => ({ ...pair, createdAt: pair.createdAt || "" })));
+      pairSheet.views = [{ state: "frozen", ySplit: 1 }];
+      pairSheet.autoFilter = "A1:G1";
 
-    const requestSheet = workbook.addWorksheet("คำขอจับคู่");
-    requestSheet.columns = [
-      { header: "ฝ่ายผู้ส่ง", key: "requesterDepartment", width: 30 },
-      { header: "ผู้ส่งคำขอ", key: "requesterName", width: 28 },
-      { header: "อีเมลผู้ส่ง", key: "requesterEmail", width: 32 },
-      { header: "ฝ่ายผู้รับ", key: "targetDepartment", width: 30 },
-      { header: "ผู้รับคำขอ", key: "targetName", width: 28 },
-      { header: "อีเมลผู้รับ", key: "targetEmail", width: 32 },
-      { header: "สถานะ", key: "status", width: 18 },
-      { header: "วันที่", key: "createdAt", width: 24 }
-    ];
-    requestSheet.addRows([...dashboard!.requests]
-      .sort((a, b) => a.requesterDepartment.localeCompare(b.requesterDepartment, "th"))
-      .map((request) => ({
-        ...request,
-        status: requestStatusLabel(request.status),
-        createdAt: request.createdAt || ""
-      })));
-    requestSheet.views = [{ state: "frozen", ySplit: 1 }];
-    requestSheet.autoFilter = "A1:H1";
-
-    const pairSheet = workbook.addWorksheet("คู่พักยืนยัน");
-    pairSheet.columns = [
-      { header: "ฝ่าย 1", key: "member1Department", width: 30 },
-      { header: "สมาชิก 1", key: "member1Name", width: 28 },
-      { header: "อีเมล 1", key: "member1Email", width: 32 },
-      { header: "ฝ่าย 2", key: "member2Department", width: 30 },
-      { header: "สมาชิก 2", key: "member2Name", width: 28 },
-      { header: "อีเมล 2", key: "member2Email", width: 32 },
-      { header: "วันที่ยืนยัน", key: "createdAt", width: 24 }
-    ];
-    pairSheet.addRows([...dashboard!.confirmedPairs]
-      .sort((a, b) => a.member1Department.localeCompare(b.member1Department, "th"))
-      .map((pair) => ({ ...pair, createdAt: pair.createdAt || "" })));
-    pairSheet.views = [{ state: "frozen", ySplit: 1 }];
-    pairSheet.autoFilter = "A1:G1";
-
-    const staffSheet = workbook.addWorksheet("รายชื่อบุคลากร");
-    staffSheet.columns = [
-      { header: "ชื่อ", key: "name", width: 28 },
-      { header: "อีเมล", key: "email", width: 32 },
-      { header: "ฝ่าย", key: "department", width: 34 },
-      { header: "ตำแหน่ง", key: "position", width: 32 },
-      { header: "สถานะ", key: "active", width: 18 }
-    ];
-    staffSheet.addRows(dashboard!.staff.map((staff) => ({
-      ...staff,
-      active: staff.active ? "ใช้งาน" : "ปิดใช้งาน"
-    })));
-    staffSheet.views = [{ state: "frozen", ySplit: 1 }];
-    staffSheet.autoFilter = "A1:E1";
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([new Uint8Array(buffer)], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    });
-    downloadFile(blob, "llldo-ku-roommate-report.xlsx");
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([new Uint8Array(buffer)], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      });
+      downloadFile(blob, "llldo-ku-confirmed-roommate-pairs.xlsx");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "สร้างไฟล์ Excel ไม่สำเร็จ");
     } finally {
@@ -253,6 +212,29 @@ export default function AdminPage() {
     }
   }
 
+  async function assignPair() {
+    const first = dashboard?.staff.find((staff) => staff.rosterId === adminPairMember1Id);
+    const second = dashboard?.staff.find((staff) => staff.rosterId === adminPairMember2Id);
+    if (!first || !second) return;
+    if (!window.confirm(`ยืนยันจับคู่ ${first.name} กับ ${second.name} หรือไม่?`)) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await requestApi<ApiResult>("adminPairStaff", {
+        member1RosterId: first.rosterId,
+        member2RosterId: second.rosterId
+      });
+      setMessage(result.message || "จับคู่บุคลากรแล้ว");
+      setAdminPairMember1Id("");
+      setAdminPairMember2Id("");
+      await loadDashboard();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "จับคู่บุคลากรไม่สำเร็จ");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function changeStaffStatus(staff: AdminStaff) {
     const active = !staff.active;
     if (!active && !window.confirm(`ยืนยันปิดใช้งาน ${staff.name} หรือไม่?`)) return;
@@ -276,24 +258,13 @@ export default function AdminPage() {
     try {
       const result = await requestApi<ApiResult>("adminDeleteStaff", { rosterId: staff.rosterId });
       setMessage(result.message || "ลบรายชื่อและข้อมูลที่เกี่ยวข้องแล้ว");
-      if (editingRosterId === staff.rosterId) resetForm();
-      if (previewRequesterId === staff.rosterId || previewPartnerId === staff.rosterId) {
-        setPreviewRequesterId("");
-        setPreviewPartnerId("");
-        setShowPairPreview(false);
-      }
+      if (editingRosterId === staff.rosterId || selectedStaffId === staff.rosterId) resetForm();
       await loadDashboard();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "ลบรายชื่อไม่สำเร็จ");
     } finally {
       setBusy(false);
     }
-  }
-
-  function clearPairPreview() {
-    setPreviewRequesterId("");
-    setPreviewPartnerId("");
-    setShowPairPreview(false);
   }
 
   if (status === "loading" || (status === "authenticated" && loading)) {
@@ -314,13 +285,9 @@ export default function AdminPage() {
     </section></main>;
   }
 
-  const filteredStaff = dashboard.staff.filter((staff) =>
-    [staff.name, staff.email, staff.department, staff.position].join(" ").toLowerCase().includes(search.toLowerCase())
-  );
-  const staffGroups = [...new Set(filteredStaff.map((staff) => staff.department || "ไม่ระบุฝ่าย"))]
+  const staffGroups = [...new Set(dashboard.staff.map((staff) => staff.department || "ไม่ระบุฝ่าย"))]
     .sort((a, b) => a.localeCompare(b, "th"));
-  const previewRequester = dashboard.staff.find((staff) => staff.rosterId === previewRequesterId);
-  const previewPartner = dashboard.staff.find((staff) => staff.rosterId === previewPartnerId);
+  const selectedStaff = dashboard.staff.find((staff) => staff.rosterId === selectedStaffId);
 
   return <main className="shell" onClickCapture={handleButtonSound} onChangeCapture={handleSelectSound}>
     <header className="top">
@@ -337,66 +304,56 @@ export default function AdminPage() {
     <div className="admin-layout">
       <aside className="admin-sidebar">
         <nav aria-label="เมนูผู้ดูแล">
-          <a className="admin-nav-link" href="#pair-preview">ทดลองเลือกคู่</a>
+          <a className="admin-nav-link" href="#pair-assignment">จับคู่ให้บุคลากร</a>
           <a className="admin-nav-link" href="#staff-form">เพิ่มบุคลากร</a>
           <a className="admin-nav-link" href="#staff-list">รายชื่อบุคลากร</a>
           <a className="admin-nav-link" href="#confirmed-pairs">คู่ที่จับคู่แล้ว</a>
-          <a className="admin-nav-link" href="#print-report">รายงาน</a>
         </nav>
       </aside>
       <div className="admin-content">
-    <section id="pair-preview" className="panel no-print">
-      <div>
-        <h2>ทดลองเลือกคู่</h2>
-        <p className="sub">เลือกชื่อใดก็ได้เพื่อดูตัวอย่างหน้าจอ การทดลองนี้ไม่บันทึกข้อมูลและไม่ส่งอีเมล</p>
-      </div>
+    <section id="pair-assignment" className="panel no-print">
+      <h2>จับคู่ให้บุคลากร</h2>
+      <p className="sub">ผู้ดูแลสามารถจับคู่รายชื่อได้โดยตรง แม้บุคลากรยังไม่ได้เข้าสู่ระบบ</p>
       <div className="grid" style={{ marginTop: 16 }}>
-        <label>ขั้นตอนที่ 1 · ผู้เริ่มรายการ
-          <select className="field" value={previewRequesterId} onChange={(event) => {
-            setPreviewRequesterId(event.target.value);
-            if (event.target.value === previewPartnerId) setPreviewPartnerId("");
-            setShowPairPreview(false);
+        <label>บุคลากรคนที่ 1
+          <select className="field" value={adminPairMember1Id} onChange={(event) => {
+            const value = event.target.value;
+            setAdminPairMember1Id(value);
+            if (value && value === adminPairMember2Id) setAdminPairMember2Id("");
           }}>
-            <option value="">เลือกชื่อ</option>
-            {dashboard.staff.map((staff) => <option key={staff.rosterId} value={staff.rosterId}>
-              {staff.name} — {staff.department || "ไม่ระบุฝ่าย"}{staff.active ? "" : " (ยังไม่พร้อมใช้งาน)"}
-            </option>)}
+            <option value="">เลือกบุคลากร</option>
+            {staffGroups.map((group) => <optgroup key={group} label={group}>
+              {dashboard.staff.filter((staff) => (staff.department || "ไม่ระบุฝ่าย") === group).map((staff) =>
+                <option key={staff.rosterId} value={staff.rosterId}>{staff.name}{staff.active ? "" : " (ไม่เปิดใช้งาน)"}</option>
+              )}
+            </optgroup>)}
           </select>
         </label>
-        <label>ขั้นตอนที่ 2 · ผู้ที่ต้องการจับคู่ด้วย
-          <select className="field" value={previewPartnerId} disabled={!previewRequesterId} onChange={(event) => {
-            setPreviewPartnerId(event.target.value);
-            setShowPairPreview(false);
-          }}>
-            <option value="">เลือกชื่อ</option>
-            {dashboard.staff.filter((staff) => staff.rosterId !== previewRequesterId).map((staff) => <option key={staff.rosterId} value={staff.rosterId}>
-              {staff.name} — {staff.department || "ไม่ระบุฝ่าย"}{staff.active ? "" : " (ยังไม่พร้อมใช้งาน)"}
-            </option>)}
+        <label>บุคลากรคนที่ 2
+          <select className="field" value={adminPairMember2Id} onChange={(event) => setAdminPairMember2Id(event.target.value)}>
+            <option value="">เลือกบุคลากร</option>
+            {staffGroups.map((group) => <optgroup key={group} label={group}>
+              {dashboard.staff.filter((staff) => (staff.department || "ไม่ระบุฝ่าย") === group && staff.rosterId !== adminPairMember1Id).map((staff) =>
+                <option key={staff.rosterId} value={staff.rosterId}>{staff.name}{staff.active ? "" : " (ไม่เปิดใช้งาน)"}</option>
+              )}
+            </optgroup>)}
           </select>
         </label>
       </div>
-      <div className="row" style={{ justifyContent: "flex-start", marginTop: 14 }}>
-        <button className="btn" disabled={!previewRequester || !previewPartner} onClick={() => setShowPairPreview(true)}>ยืนยันดูตัวอย่าง</button>
-        <button className="btn danger" onClick={clearPairPreview}>ยกเลิก</button>
-      </div>
-      {showPairPreview && previewRequester && previewPartner && <div className="person" style={{ marginTop: 14 }}>
-        <div>
-          <b>{previewRequester.name} → {previewPartner.name}</b>
-          <p>{previewRequester.department || "ไม่ระบุฝ่าย"} · {previewPartner.department || "ไม่ระบุฝ่าย"}</p>
-          <span className="status">ตัวอย่างเท่านั้น · ไม่มีการบันทึกหรือส่งคำขอจริง</span>
-        </div>
-      </div>}
+      <button className="btn" style={{ marginTop: 14 }} disabled={busy || !adminPairMember1Id || !adminPairMember2Id} onClick={() => void assignPair()}>
+        ยืนยันจับคู่
+      </button>
     </section>
 
     <section id="staff-form" className="panel">
       <div className="row">
-        <div><h2>{editingRosterId ? "แก้ไขข้อมูลบุคลากร" : "เพิ่มบุคลากร"}</h2><div className="sub">กรอกอีเมลและชื่อเพื่อเปิดใช้บัญชีสำหรับจับคู่</div></div>
+        <div><h2>{editingRosterId ? "แก้ไขข้อมูลบุคลากร" : "เพิ่มบุคลากร"}</h2><div className="sub">เพิ่มข้อมูลบุคลากร หรือแก้ไขชื่อ ฝ่าย และข้อมูลบัญชี</div></div>
         {editingRosterId && <button className="btn secondary" type="button" onClick={resetForm}>ยกเลิกการแก้ไข</button>}
       </div>
       <form onSubmit={saveStaff}>
         <div className="grid" style={{ marginTop: 16 }}>
           <input className="field" placeholder="ชื่อ-นามสกุล" value={name} onChange={(event) => setName(event.target.value)} required />
-          <input className="field" type="email" placeholder="อีเมล Google" value={staffEmail} onChange={(event) => setStaffEmail(event.target.value)} required disabled={Boolean(editingEmail)} />
+          <input className="field" type="email" placeholder="อีเมล Google (ถ้ามี)" value={staffEmail} onChange={(event) => setStaffEmail(event.target.value)} required={!editingRosterId} disabled={Boolean(editingEmail)} />
           <input className="field" placeholder="ฝ่าย" value={department} onChange={(event) => setDepartment(event.target.value)} />
           <input className="field" placeholder="ตำแหน่ง" value={position} onChange={(event) => setPosition(event.target.value)} />
         </div>
@@ -411,114 +368,93 @@ export default function AdminPage() {
         <div><h2>รายชื่อบุคลากร</h2><div className="sub">ทั้งหมด {dashboard.staff.length} ราย</div></div>
         <div className="row no-print">
           <button className="btn secondary" disabled={importing} onClick={() => void importSeminarRoster()}>{importing ? "กำลังนำเข้า..." : "นำเข้ารายชื่อจากเว็บสัมมนา"}</button>
-          <button className="btn secondary" onClick={() => void downloadExcel()}>ดาวน์โหลด Excel</button>
-          <button className="btn secondary" onClick={printPdf}>พิมพ์ / บันทึก PDF</button>
-          <input className="field" style={{ maxWidth: 320 }} placeholder="ค้นหาชื่อ อีเมล หรือฝ่าย" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
       </div>
-      <div style={{ overflowX: "auto", marginTop: 16 }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-          <thead><tr>{["ชื่อ", "อีเมล", "ฝ่าย", "ตำแหน่ง", "สถานะ", "จัดการ"].map((heading) =>
-            <th key={heading} style={{ padding: 10, borderBottom: "1px solid var(--line)", whiteSpace: "nowrap" }}>{heading}</th>
-          )}</tr></thead>
-          <tbody>{staffGroups.map((departmentName) => {
-            const group = filteredStaff.filter((staff) => (staff.department || "ไม่ระบุฝ่าย") === departmentName);
-            return <Fragment key={departmentName}>
-              <tr><th colSpan={6} style={{ padding: 10, textAlign: "left", background: "var(--mint)" }}>{departmentName} ({group.length})</th></tr>
-              {group.map((staff) => <tr key={staff.rosterId}>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{staff.name}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{staff.email || "รอระบุอีเมล"}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{staff.department || "—"}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{staff.position || "—"}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}><span className="status" style={staff.active ? undefined : { background: "#fff0ed", color: "#b63b2d" }}>{staff.active ? "ใช้งาน" : staff.complete ? "ปิดใช้งาน" : "ยังไม่เชื่อมบัญชี"}</span></td>
-            <td className="no-print" style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>
-              <div className="row" style={{ justifyContent: "flex-start" }}>
-                <button className="btn secondary" disabled={busy} onClick={() => {
-                  setEditingRosterId(staff.rosterId);
-                  setEditingEmail(staff.email);
-                  setStaffEmail(staff.email);
-                  setName(staff.name);
-                  setDepartment(staff.department || "");
-                  setPosition(staff.position || "");
-                }}>แก้ไข</button>
-                <button className={`btn ${staff.active ? "danger" : "secondary"}`} disabled={busy || (!staff.complete && !staff.active)} onClick={() => void changeStaffStatus(staff)}>
-                  {staff.active ? "ปิดใช้งาน" : "เปิดใช้งาน"}
-                </button>
-                <button className="btn danger" disabled={busy} onClick={() => void deleteStaff(staff)}>ลบ</button>
-              </div>
-            </td>
-              </tr>)}
-            </Fragment>;
-          })}</tbody>
-        </table>
-        {!filteredStaff.length && <div className="empty">ไม่พบข้อมูลบุคลากร</div>}
-      </div>
+      <label className="staff-picker-label">เลือกบุคลากร
+        <select className="field" style={{ marginTop: 8 }} value={selectedStaffId} onChange={(event) => selectStaff(event.target.value)}>
+          <option value="">เลือกชื่อจากรายการ</option>
+          {staffGroups.map((group) => <optgroup key={group} label={group}>
+            {dashboard.staff.filter((staff) => (staff.department || "ไม่ระบุฝ่าย") === group).map((staff) =>
+              <option key={staff.rosterId} value={staff.rosterId}>{staff.name}</option>
+            )}
+          </optgroup>)}
+        </select>
+      </label>
+      {!dashboard.staff.length && <div className="empty">ยังไม่มีข้อมูลบุคลากร</div>}
+      {selectedStaff && <article className="person staff-detail" style={{ marginTop: 16 }}>
+        <div style={{ flex: 1 }}>
+          <h3>{selectedStaff.name}</h3>
+          <p>{selectedStaff.department || "ไม่ระบุฝ่าย"}{selectedStaff.position ? ` · ${selectedStaff.position}` : ""}</p>
+          <p>{selectedStaff.email || "ยังไม่เชื่อมบัญชีอีเมล"}</p>
+          <span className="status" style={selectedStaff.active ? undefined : { background: "#fff0ed", color: "#b63b2d" }}>
+            {selectedStaff.active ? "ใช้งาน" : selectedStaff.complete ? "ปิดใช้งาน" : "ยังไม่เชื่อมบัญชี"}
+          </span>
+        </div>
+        <div className="row no-print" style={{ justifyContent: "flex-start" }}>
+          <button className="btn secondary" disabled={busy} onClick={() => {
+            setEditingRosterId(selectedStaff.rosterId);
+            setEditingEmail(selectedStaff.email);
+            setStaffEmail(selectedStaff.email);
+            setName(selectedStaff.name);
+            setDepartment(selectedStaff.department || "");
+            setPosition(selectedStaff.position || "");
+            document.getElementById("staff-form")?.scrollIntoView({ behavior: "smooth" });
+          }}>แก้ไข</button>
+          <button className={`btn ${selectedStaff.active ? "danger" : "secondary"}`} disabled={busy || (!selectedStaff.complete && !selectedStaff.active)} onClick={() => void changeStaffStatus(selectedStaff)}>
+            {selectedStaff.active ? "ปิดใช้งาน" : "เปิดใช้งาน"}
+          </button>
+          <button className="btn danger" disabled={busy} onClick={() => void deleteStaff(selectedStaff)}>ลบรายชื่อ</button>
+        </div>
+      </article>}
     </section>
 
     <section id="confirmed-pairs" className="panel">
-      <div className="row">
+      <div className="row no-print">
         <div><h2>รายชื่อบุคลากรที่จับคู่แล้ว</h2><div className="sub">ยืนยันการจับคู่แล้ว {dashboard.confirmedPairs.length} คู่</div></div>
+        <div className="row">
+          <button className="btn secondary" disabled={busy || !dashboard.confirmedPairs.length} onClick={() => void downloadExcel()}>ดาวน์โหลด Excel</button>
+          <button className="btn secondary" disabled={busy || !dashboard.confirmedPairs.length} onClick={printPdf}>พิมพ์ / บันทึก PDF</button>
+        </div>
       </div>
-      {dashboard.confirmedPairs.length ? <div style={{ overflowX: "auto", marginTop: 16 }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-          <thead><tr>{["ฝ่ายคนที่ 1", "บุคลากรคนที่ 1", "อีเมล", "ฝ่ายคนที่ 2", "บุคลากรคนที่ 2", "อีเมล", "วันที่ยืนยัน", "จัดการ"].map((heading) =>
-            <th key={heading} style={{ padding: 10, borderBottom: "1px solid var(--line)", whiteSpace: "nowrap" }}>{heading}</th>
-          )}</tr></thead>
-          <tbody>{dashboard.confirmedPairs.map((pair) => <tr key={pair.id}>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Department || "—"}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Name}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member1Email}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member2Department || "—"}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member2Name}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.member2Email}</td>
-            <td style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>{pair.createdAt || "—"}</td>
-            <td className="no-print" style={{ padding: 10, borderBottom: "1px solid var(--line)" }}>
-              <button className="btn danger" disabled={busy} onClick={() => void releasePair(pair)}>ยกเลิกคู่</button>
-            </td>
-          </tr>)}</tbody>
-        </table>
-      </div> : <div className="empty">ยังไม่มีบุคลากรที่ยืนยันการจับคู่</div>}
-    </section>
-
-    <section id="print-report">
-      <h1>รายงานการจับคู่เพื่อนร่วมห้อง</h1>
-      <p>จัดกลุ่มตามฝ่ายของผู้ส่งคำขอ · รวมคำขอทุกสถานะและคู่ที่ยืนยันแล้ว</p>
-      <h2>คำขอจับคู่</h2>
-      <table>
-        <thead><tr><th>ฝ่ายผู้ส่ง</th><th>ผู้ส่งคำขอ</th><th>ฝ่ายผู้รับ</th><th>ผู้รับคำขอ</th><th>สถานะ</th><th>วันที่</th></tr></thead>
-        <tbody>{[...dashboard.requests]
-          .sort((a, b) => a.requesterDepartment.localeCompare(b.requesterDepartment, "th"))
-          .map((request) => <tr key={request.id}>
-            <td>{request.requesterDepartment || "—"}</td><td>{request.requesterName}</td>
-            <td>{request.targetDepartment || "—"}</td><td>{request.targetName}</td>
-            <td>{requestStatusLabel(request.status)}</td><td>{request.createdAt || "—"}</td>
-          </tr>)}
-        </tbody>
-      </table>
-      <h2>คู่พักที่ยืนยันแล้ว</h2>
-      <table>
-        <thead><tr><th>ฝ่าย</th><th>สมาชิก 1</th><th>ฝ่าย</th><th>สมาชิก 2</th><th>วันที่ยืนยัน</th></tr></thead>
-        <tbody>{[...dashboard.confirmedPairs].sort((a, b) => a.member1Department.localeCompare(b.member1Department, "th")).map((pair) => <tr key={pair.id}>
-          <td>{pair.member1Department || "—"}</td><td>{pair.member1Name}</td>
-          <td>{pair.member2Department || "—"}</td><td>{pair.member2Name}</td><td>{pair.createdAt || "—"}</td>
-        </tr>)}</tbody>
-      </table>
+      <div id="print-report" className="pair-report">
+        <header className="pair-report-header">
+          <h1>รายงานการจับคู่เพื่อนร่วมห้อง</h1>
+          <p>แสดงเฉพาะคู่ที่ยืนยันแล้ว · จำนวน {dashboard.confirmedPairs.length} คู่</p>
+        </header>
+        {dashboard.confirmedPairs.length ? <ol className="confirmed-pair-list">
+          {[...dashboard.confirmedPairs]
+            .sort((a, b) => a.member1Department.localeCompare(b.member1Department, "th") || a.member1Name.localeCompare(b.member1Name, "th"))
+            .map((pair) => <li className="confirmed-pair-card" key={pair.id}>
+              <div className="pair-card-title">
+                <span>คู่พัก</span>
+                <span>{pair.createdAt || "วันที่ยืนยันไม่ระบุ"}</span>
+              </div>
+              <div className="pair-members">
+                <div className="pair-member">
+                  <span className="pair-member-label">บุคลากรคนที่ 1</span>
+                  <strong>{pair.member1Name}</strong>
+                  <span>{pair.member1Department || "ไม่ระบุฝ่าย"}</span>
+                  <span>{pair.member1Email || "ยังไม่เชื่อมบัญชีอีเมล"}</span>
+                </div>
+                <div className="pair-connector" aria-hidden="true">จับคู่กับ</div>
+                <div className="pair-member">
+                  <span className="pair-member-label">บุคลากรคนที่ 2</span>
+                  <strong>{pair.member2Name}</strong>
+                  <span>{pair.member2Department || "ไม่ระบุฝ่าย"}</span>
+                  <span>{pair.member2Email || "ยังไม่เชื่อมบัญชีอีเมล"}</span>
+                </div>
+              </div>
+              <div className="pair-card-actions no-print">
+                <button className="btn danger" disabled={busy} onClick={() => void releasePair(pair)}>ยกเลิกคู่</button>
+              </div>
+            </li>)}
+        </ol> : <div className="empty">ยังไม่มีบุคลากรที่ยืนยันการจับคู่</div>}
+      </div>
     </section>
       </div>
     </div>
     {(busy || importing) && <LoadingOverlay label={importing ? "กำลังนำเข้ารายชื่อ..." : "กำลังบันทึกข้อมูล..."} />}
   </main>;
-}
-
-function requestStatusLabel(status: string) {
-  const labels: Record<string, string> = {
-    pending: "รอตอบรับ",
-    accepted: "ยืนยันแล้ว",
-    pair_cancelled: "ยกเลิกคู่แล้ว",
-    rejected: "ปฏิเสธ",
-    cancelled: "ยกเลิก"
-  };
-  return labels[status] || status;
 }
 
 function downloadFile(blob: Blob, fileName: string) {

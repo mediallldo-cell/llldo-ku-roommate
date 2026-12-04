@@ -208,6 +208,10 @@ export async function POST(request: Request) {
       adminDashboard: { action: "adminDashboard" },
       adminSetStaffStatus: { action: "setStaffStatus", fields: { email: body.email, active: body.active } },
       adminDeleteStaff: { action: "deleteStaff", fields: { rosterId: body.rosterId } },
+      adminPairStaff: {
+        action: "adminPairStaff",
+        fields: { member1RosterId: body.member1RosterId, member2RosterId: body.member2RosterId }
+      },
       adminReleasePair: { action: "releasePairAdmin", fields: { pairId: body.pairId } },
       adminImportSeminarRoster: { action: "importSeminarRoster" }
     };
